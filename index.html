@@ -297,7 +297,18 @@
     <div id="toast" class="toast"></div>
 
     <script>
-        const API_PATH = '/app/radiobrowser.php';
+        const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
+        const API_PATH = BASE_PREFIX + '/app/radiobrowser.php';
+        let currentStations = [];
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         function showToast(msg) {
             const t = document.getElementById('toast');
@@ -337,7 +348,7 @@
             }
         }
 
-        const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 24 24'%3E%3C/svg%3E";
+        const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2744%27 height=%2744%27 viewBox=%270 0 24 24%27%3E%3C/svg%3E";
 
         function getStationIcon(fav) {
             if (!fav || typeof fav !== 'string') return EMPTY_ICON;
@@ -354,38 +365,71 @@
         function renderStations(stations) {
             const grid = document.getElementById('resultsGrid');
             if (!stations || stations.length === 0) {
+                currentStations = [];
                 grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No stations found. Try broadening your query.</div>';
                 return;
             }
 
-            grid.innerHTML = stations.map(s => {
+            currentStations = stations;
+
+            grid.innerHTML = stations.map((s, idx) => {
                 const isLossless = (s.codec || '').toUpperCase() === 'FLAC' || (s.bitrate || 0) >= 900;
                 const icon = getStationIcon(s.favicon);
-                const subfolder = isLossless ? 'FLAC Lossless' : 'Audiophile 320k';
+                const safeName = escapeHtml(s.name || 'Radio Station');
+                const safeTags = escapeHtml(s.tags || s.country || 'Global Stream');
+                const safeCodec = escapeHtml(s.codec || 'MP3');
                 return `
                     <div class="station-card">
                         <div class="station-header">
-                            <img src="${icon}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
+                            <img src="${escapeHtml(icon)}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
                             <div style="flex: 1; min-width: 0;">
-                                <div class="station-title" title="${s.name}">${s.name}</div>
-                                <div class="station-tags">${s.tags || s.country || 'Global Stream'}</div>
+                                <div class="station-title" title="${safeName}">${safeName}</div>
+                                <div class="station-tags">${safeTags}</div>
                                 <div class="badges">
-                                    <span class="badge ${isLossless ? 'badge-lossless' : ''}">${s.codec || 'MP3'}</span>
-                                    <span class="badge">${s.bitrate ? s.bitrate + ' kbps' : 'VBR'}</span>
-                                    ${s.countrycode ? `<span class="badge">${s.countrycode}</span>` : ''}
+                                    <span class="badge ${isLossless ? 'badge-lossless' : ''}">${safeCodec}</span>
+                                    <span class="badge">${s.bitrate ? Number(s.bitrate) + ' kbps' : 'VBR'}</span>
+                                    ${s.countrycode ? `<span class="badge">${escapeHtml(s.countrycode)}</span>` : ''}
                                 </div>
                             </div>
                         </div>
                         <div class="actions">
-                            <button class="btn-action btn-play" onclick="playStation('${s.stationuuid}', '${encodeURIComponent(s.url_resolved || s.url)}')">▶ Play</button>
-                            <button class="btn-action" onclick="saveToRaudio('${encodeURIComponent(s.name)}', '${encodeURIComponent(s.url_resolved || s.url)}', '${encodeURIComponent(icon)}', '${subfolder}')">➕ Add to Web Radio</button>
+                            <button type="button" class="btn-action btn-play" data-action="play" data-index="${idx}">▶ Play</button>
+                            <button type="button" class="btn-action" data-action="save" data-index="${idx}">➕ Add to Web Radio</button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            if (!grid._rbDelegated) {
+                grid._rbDelegated = true;
+                grid.addEventListener('click', (evt) => {
+                    const btn = evt.target && evt.target.closest ? evt.target.closest('button[data-action]') : null;
+                    if (!btn) return;
+                    const idx = Number(btn.getAttribute('data-index'));
+                    const st = currentStations[idx];
+                    if (!st) return;
+
+                    const action = btn.getAttribute('data-action');
+                    const streamUrl = st.url_resolved || st.url || '';
+                    if (action === 'play') {
+                        playStation(st.stationuuid || '', encodeURIComponent(streamUrl), btn);
+                    } else if (action === 'save') {
+                        const isLossless = (st.codec || '').toUpperCase() === 'FLAC' || (st.bitrate || 0) >= 900;
+                        const subfolder = isLossless ? 'FLAC Lossless' : ((Number(st.bitrate) || 0) >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                        const icon = getStationIcon(st.favicon);
+                        saveToRaudio(
+                            encodeURIComponent(st.name || 'Radio Station'),
+                            encodeURIComponent(streamUrl),
+                            encodeURIComponent(icon),
+                            subfolder,
+                            btn
+                        );
+                    }
+                });
+            }
         }
 
-        async function playStation(uuid, encUrl) {
+        async function playStation(uuid, encUrl, btn) {
             showToast('Starting stream on rAudio MPD...');
             try {
                 const fd = new FormData();
@@ -397,31 +441,55 @@
                 if (json.success) {
                     showToast('Playing on rAudio!');
                 } else {
-                    showToast('Stream dispatched to MPD');
+                    showToast(json.error || 'Stream dispatched to MPD');
                 }
             } catch (e) {
                 showToast('Error sending playback command');
             }
         }
 
-        async function saveToRaudio(encName, encUrl, encIcon, subfolder) {
-            showToast('Saving to rAudio /srv/http/data/webradio (' + subfolder + ')...');
+        async function saveToRaudio(encName, encUrl, encIcon, subfolder, btn) {
+            const name = decodeURIComponent(encName || '');
+            const url = decodeURIComponent(encUrl || '');
+            const icon = decodeURIComponent(encIcon || '');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '⏳ Saving...';
+            }
+            showToast('Saving "' + name + '" to rAudio Web Radio (' + subfolder + ')...');
             try {
                 const fd = new FormData();
                 fd.append('action', 'save_webradio');
-                fd.append('name', decodeURIComponent(encName));
-                fd.append('url', decodeURIComponent(encUrl));
-                fd.append('icon', decodeURIComponent(encIcon));
+                fd.append('name', name);
+                fd.append('url', url);
+                fd.append('icon', icon);
                 fd.append('subfolder', subfolder);
                 const res = await fetch(API_PATH, { method: 'POST', body: fd });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status + ' calling ' + API_PATH);
+                }
                 const json = await res.json();
-                if (json.success) {
-                    showToast('Saved to rAudio: ' + subfolder + '/' + decodeURIComponent(encName) + '/data');
+                if (json && json.success) {
+                    if (btn) {
+                        btn.textContent = '✓ Added to Web Radio';
+                        btn.style.background = '#059669';
+                        btn.style.borderColor = '#10b981';
+                    }
+                    showToast('Saved to rAudio: Radio Browser/' + subfolder + '/' + (json.saved || name));
                 } else {
-                    showToast('Failed to save: ' + (json.error || 'Unknown error'));
+                    const errMsg = (json && (json.error || json.output)) || 'Unknown error';
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.textContent = '✕ Retry Add';
+                    }
+                    showToast('Failed to save: ' + errMsg);
                 }
             } catch (e) {
-                showToast('Error saving station');
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '✕ Retry Add';
+                }
+                showToast('Error saving station: ' + e.message);
             }
         }
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# rAudio Radio Browser Native Bash Engine
+# rAudio Radio Browser Bash Engine
 # Target Path on rAudio: /srv/http/bash/radiobrowser.sh
 # Provides native CLI and background utilities for rAudio (Arch Linux ARM / MPD / Redis)
 # ==============================================================================
@@ -14,7 +14,7 @@ DIR_RB_ROOT="$DIR_WEBRADIO/Radio Browser"
 DIR_MPD_WEBRADIO="/mnt/MPD/Webradio/Radio Browser"
 DIR_RADIOBROWSER_WEB="/srv/http/radiobrowser"
 
-USER_AGENT="rAudio-RadioBrowser-Addon/1.0.0 (https://github.com/kan-ibal/raudio-radiobrowser)"
+USER_AGENT="rAudio-RadioBrowser-Addon/1.0 (https://github.com/kan-ibal/raudio-radiobrowser)"
 MIRRORS=(
     "https://de1.api.radio-browser.info"
     "https://nl1.api.radio-browser.info"
@@ -164,32 +164,49 @@ cmd_save() {
     local url="$2"
     local icon="$3"
     local subfolder="$4"
+    local target_dir="$5"
 
     [[ -z "$name" || -z "$url" ]] && { echo '{"success":false,"error":"Missing name or url"}'; return 1; }
 
     local target_parent="$DIR_RB_ROOT"
-    if [[ -n "$subfolder" && "$subfolder" != "." ]]; then
-        target_parent="$DIR_RB_ROOT/$subfolder"
+    if [[ -n "$target_dir" && "$target_dir" == /srv/http/data/webradio* && "$target_dir" != *".."* ]]; then
+        target_parent="${target_dir%/}"
+    elif [[ -n "$subfolder" && "$subfolder" != "." ]]; then
+        local clean_sub
+        clean_sub=$(echo "$subfolder" | tr -d '\\:*?"<>|\r\n' | sed 's|\.\.||g; s|^/*||; s|/*$||')
+        [[ -n "$clean_sub" ]] && target_parent="$DIR_RB_ROOT/$clean_sub"
     fi
 
-    mkdir -p "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent"
+    if ! mkdir -p "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent" 2>/dev/null; then
+        echo "{\"success\":false,\"error\":\"Cannot create directory $target_parent (permission denied)\"}"
+        return 1
+    fi
+    chmod 775 "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent" 2>/dev/null || true
 
     # Clean station folder name
     local clean_name
-    clean_name=$(echo "$name" | tr -d '/\\:*?"<>|' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //;s/ $//')
+    clean_name=$(echo "$name" | tr -d '/\\:*?"<>|\r\n' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //;s/ $//')
     [[ -z "$clean_name" ]] && clean_name="Station_$(date +%s)"
 
     # NEW FORMAT: Station is a Directory, with a 'data' file containing the stream hyperlink
     local station_dir="$target_parent/$clean_name"
-    mkdir -p "$station_dir"
+    if ! mkdir -p "$station_dir" 2>/dev/null; then
+        echo "{\"success\":false,\"error\":\"Cannot create station directory $station_dir\"}"
+        return 1
+    fi
 
-    # Write stream hyperlink into data file
-    printf "%s\n" "$url" > "$station_dir/data"
+    # Write stream hyperlink into data file and verify write
+    if ! printf "%s\n" "$url" > "$station_dir/data" 2>/dev/null || [[ ! -s "$station_dir/data" ]]; then
+        echo "{\"success\":false,\"error\":\"Cannot write $station_dir/data\"}"
+        return 1
+    fi
     chmod 664 "$station_dir/data" 2>/dev/null || true
 
     local regex_b64='^data:image/svg\+xml;base64,(.+)'
     if [[ -n "$icon" && "$icon" =~ ^https?:// ]]; then
-        curl -sL --max-time 6 "$icon" -o "$station_dir/coverart.jpg" 2>/dev/null || true
+        if ! curl -fsSL --max-time 6 "$icon" -o "$station_dir/coverart.jpg" 2>/dev/null; then
+            rm -f "$station_dir/coverart.jpg" 2>/dev/null || true
+        fi
         if [[ -s "$station_dir/coverart.jpg" ]]; then
             chmod 664 "$station_dir/coverart.jpg" 2>/dev/null || true
             cp -f "$station_dir/coverart.jpg" "$station_dir/cover.jpg" 2>/dev/null || true
@@ -222,7 +239,7 @@ cmd_save() {
         local mpd_target="$DIR_MPD_WEBRADIO"
         [[ -n "$subfolder" && "$subfolder" != "." ]] && mpd_target="$DIR_MPD_WEBRADIO/$subfolder"
         mkdir -p "$mpd_target" 2>/dev/null || true
-        cat <<M3U_EOF > "$mpd_target/$clean_name.m3u"
+        cat <<M3U_EOF > "$mpd_target/$clean_name.m3u" 2>/dev/null || true
 #EXTM3U
 #EXTINF:-1,$clean_name
 $url
@@ -232,14 +249,24 @@ M3U_EOF
     fi
 
     chmod 775 "$station_dir" 2>/dev/null || true
-    chown -R http:http "$station_dir" 2>/dev/null || true
+    chown -R http:http "$target_parent" 2>/dev/null || chown -R http:http "$station_dir" 2>/dev/null || true
 
-    # Notify rAudio Redis pub/sub & MPD
+    # Trigger native rAudio webradioCount() + radiolist WebSocket push (with Redis/MPC fallbacks)
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
-    echo "{\"success\":true,\"saved\":\"$clean_name\",\"path\":\"$station_dir/data\",\"dir\":\"$station_dir\"}"
+    local esc_name esc_path esc_dir
+    esc_name=${clean_name//\"/\\\"}
+    esc_path="${station_dir//\"/\\\"}/data"
+    esc_dir=${station_dir//\"/\\\"}
+    echo "{\"success\":true,\"saved\":\"$esc_name\",\"path\":\"$esc_path\",\"dir\":\"$esc_dir\"}"
 }
 
 # 4. Probe ICY headers for high-fidelity specs
@@ -358,8 +385,14 @@ cmd_move_images() {
     fi
 
     # Trigger rAudio database refresh
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
     echo "==> Successfully moved $count images to station folders with data file."
@@ -367,6 +400,9 @@ cmd_move_images() {
 }
 
 # 6. Fix rAudio upstream PHP 8 Warning: Undefined variable $MODE in /srv/http/library.php on line 484
+# IMPORTANT: Radio folder <li class="dir"> MUST have data-mode="" (empty), NOT "webradio".
+# rAudio assets/js/main.js checks: `l_moderadio = l_mode.endsWith('radio') // radio .dir has no mode`.
+# If data-mode="webradio" is set on .dir, clicking the folder opens #menu-wrdir instead of entering it!
 cmd_fix_library_php() {
     local target="/srv/http/library.php"
     if [[ ! -f "$target" ]]; then
@@ -374,31 +410,34 @@ cmd_fix_library_php() {
         return 0
     fi
 
-    echo "==> Inspecting $target for undefined variable \$MODE warning..."
+    echo "==> Inspecting $target for undefined variable \$MODE and folder data-mode..."
     [[ ! -f "${target}.bak" ]] && cp -f "$target" "${target}.bak" 2>/dev/null || true
 
     local patched=0
 
-    # 1. Add $MODE and $GMODE to global scope inside function htmlRadio()
-    if grep -q "function htmlRadio()" "$target"; then
-        if grep -A 2 "function htmlRadio()" "$target" | grep -q 'global .*subdirs;' && ! grep -A 2 "function htmlRadio()" "$target" | grep -q 'MODE'; then
-            sed -i '/function htmlRadio()/,/subdirs;/ s/subdirs;/subdirs, $MODE, $GMODE;\n\t$MODE = $MODE ?? $GMODE ?? "webradio";/' "$target"
-            echo "    [Fixed] Added \$MODE, \$GMODE to htmlRadio() global declaration in $target"
-            patched=1
-        fi
+    # 1. Revert any previous addon patch inside htmlList() back to upstream data-mode="'.$MODE.'"
+    if grep -q 'data-mode="\x27\.( \$MODE ?? \$GMODE' "$target" || grep -q 'data-mode=".*\$GMODE' "$target"; then
+        sed -i '/function htmlList()/,/function htmlRadio()/ s/data-mode="\x27\.( \$MODE ?? \$GMODE ?? "[^"]*" )\.\x27"/data-mode="\x27.\$MODE.\x27"/g' "$target"
+        patched=1
     fi
 
-    # 2. Safeguard line 484 directly: data-mode="'.$MODE.'"
-    if grep -q 'data-mode=".*MODE' "$target"; then
-        sed -i 's/data-mode=".*\$MODE.*"/data-mode="\x27.( $MODE ?? $GMODE ?? "webradio" ).\x27"/g' "$target"
-        echo "    [Fixed] Safeguarded line 484 data-mode in $target"
-        patched=1
+    # 2. Inside htmlRadio(), remove any injected $MODE = "webradio" and ensure <li class="dir"> has data-mode=""
+    if grep -q "function htmlRadio()" "$target"; then
+        if grep -A 25 "function htmlRadio()" "$target" | grep -qE 'MODE|<li class="dir" data-mode="[^"]'; then
+            sed -i '/function htmlRadio()/,/function htmlTrack()/ {
+                s/, \$MODE, \$GMODE;/;/
+                /\$MODE = \$MODE ?? \$GMODE/d
+                /<li class="dir"/ s/data-mode=".*" \x27\.\$dataindex/data-mode="" \x27.\$dataindex/
+            }' "$target"
+            echo "    [Fixed] Set <li class=\"dir\" data-mode=\"\"> in htmlRadio() in $target"
+            patched=1
+        fi
     fi
 
     if [[ $patched -eq 1 ]]; then
         chmod 644 "$target" 2>/dev/null || true
         chown http:http "$target" 2>/dev/null || true
-        echo "==> Successfully patched $target to eliminate undefined \$MODE warning."
+        echo "==> Successfully patched $target (fixed \$MODE warning & preserved folder navigation)."
     else
         echo "==> $target already patched or no match needed."
     fi
@@ -475,10 +514,16 @@ cmd_presets() {
     chmod -R 775 "$DIR_RB_ROOT" 2>/dev/null || true
     chown -R http:http "$DIR_RB_ROOT" 2>/dev/null || true
 
-    # Redis notify
+    # Trigger native rAudio webradioCount + Redis/MPC notify
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
     command -v redis-cli &>/dev/null && redis-cli publish notify '{"title":"Radio Browser","text":"Web Radio stations updated in <Directory>/data format"}' &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
     echo "==> Curated stations seeded into $DIR_RB_ROOT in Directory/data format"
@@ -487,7 +532,7 @@ cmd_presets() {
 case "$1" in
     search)       shift; cmd_search "$@" ;;
     play)         cmd_play "$2" ;;
-    save)         cmd_save "$2" "$3" "$4" "$5" ;;
+    save)         cmd_save "$2" "$3" "$4" "$5" "$6" ;;
     move-images)  cmd_move_images ;;
     convert)      cmd_move_images ;;
     fix-php)      cmd_fix_library_php ;;

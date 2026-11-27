@@ -3,13 +3,22 @@
  * Injects a Search Field and direct Link to Radio Browser into [Library] -> [Web Radio]
  * Target Path: /srv/http/assets/js/radiobrowser-webradio-hook.js
  * Repository: https://github.com/kan-ibal/raudio-radiobrowser
- * Version: 1.0.0
  */
 (function () {
     'use strict';
 
-    const RB_PORTAL_URL = '/radiobrowser/';
-    const RB_API_URL = '/app/radiobrowser.php';
+    const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
+    const RB_PORTAL_URL = BASE_PREFIX + '/radiobrowser/';
+    const RB_API_URL = BASE_PREFIX + '/app/radiobrowser.php';
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
 
     // Comprehensive detector for rAudio [Library] -> [Web Radio] view
     function isWebRadioView() {
@@ -467,6 +476,7 @@
                         </div>
                         <button id="rb-modal-close" style="background: none; border: none; color: #a8a29e; font-size: 20px; cursor: pointer; padding: 4px 8px;">✕</button>
                     </div>
+                    <div id="rb-modal-status" style="display: none; padding: 8px 18px; font-size: 12px; font-weight: 500; border-bottom: 1px solid #292524;"></div>
                     <div id="rb-modal-body" class="rb-modal-body">
                         Loading stations...
                     </div>
@@ -505,7 +515,7 @@
                 return;
             }
 
-            const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 24 24'%3E%3C/svg%3E";
+            const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2736%27 height=%2736%27 viewBox=%270 0 24 24%27%3E%3C/svg%3E";
             function getStationIcon(fav) {
                 if (!fav || typeof fav !== 'string') return EMPTY_ICON;
                 const trimmed = fav.trim();
@@ -518,68 +528,222 @@
                 return trimmed;
             }
 
-            body.innerHTML = stations.map(s => {
+            window._rbQuickStations = stations;
+
+            body.innerHTML = stations.map((s, idx) => {
                 const icon = getStationIcon(s.favicon);
                 const isFlac = (s.codec || '').toUpperCase() === 'FLAC';
-                const subfolder = isFlac ? 'FLAC Lossless' : (s.bitrate >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                const safeName = escapeHtml(s.name || 'Radio Station');
+                const safeCodec = escapeHtml(s.codec || 'MP3');
+                const safeCountry = escapeHtml(s.country || 'Global');
                 return `
                     <div class="rb-station-row">
                         <div class="rb-station-info">
-                            <img src="${icon}" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #1c1917;" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
+                            <img src="${escapeHtml(icon)}" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #1c1917;" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
                             <div style="min-width: 0; flex: 1;">
-                                <div class="rb-station-name" title="${s.name}">${s.name}</div>
+                                <div class="rb-station-name" title="${safeName}">${safeName}</div>
                                 <div class="rb-station-sub">
-                                    <span style="color:${isFlac ? '#10b981' : '#f59e0b'}; font-weight: 600;">${s.codec || 'MP3'}</span>
-                                    · ${s.bitrate || 128} kbps · ${s.country || 'Global'}
+                                    <span style="color:${isFlac ? '#10b981' : '#f59e0b'}; font-weight: 600;">${safeCodec}</span>
+                                    · ${Number(s.bitrate) || 128} kbps · ${safeCountry}
                                 </div>
                             </div>
                         </div>
                         <div class="rb-actions-group">
-                            <button class="rb-btn-mini rb-btn-mini-play" onclick="window.rbPlayStation('${s.stationuuid}', '${encodeURIComponent(s.url_resolved || s.url)}')">▶ Play</button>
-                            <button class="rb-btn-mini rb-btn-mini-save" onclick="window.rbSaveStation('${encodeURIComponent(s.name)}', '${encodeURIComponent(s.url_resolved || s.url)}', '${encodeURIComponent(icon)}', '${subfolder}')">➕ Add</button>
+                            <button type="button" class="rb-btn-mini rb-btn-mini-play" data-rb-action="play" data-rb-idx="${idx}">▶ Play</button>
+                            <button type="button" class="rb-btn-mini rb-btn-mini-save" data-rb-action="save" data-rb-idx="${idx}">➕ Add</button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            if (!body._rbDelegated) {
+                body._rbDelegated = true;
+                body.addEventListener('click', function (evt) {
+                    const btn = evt.target && evt.target.closest ? evt.target.closest('button[data-rb-action]') : null;
+                    if (!btn) return;
+                    const idx = Number(btn.getAttribute('data-rb-idx'));
+                    const list = window._rbQuickStations || [];
+                    const st = list[idx];
+                    if (!st) return;
+
+                    const actionType = btn.getAttribute('data-rb-action');
+                    const streamUrl = st.url_resolved || st.url || '';
+                    if (actionType === 'play') {
+                        window.rbPlayStation(st.stationuuid || '', encodeURIComponent(streamUrl), btn);
+                    } else if (actionType === 'save') {
+                        const isFlac = (st.codec || '').toUpperCase() === 'FLAC';
+                        const subfolder = isFlac ? 'FLAC Lossless' : ((Number(st.bitrate) || 0) >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                        const icon = getStationIcon(st.favicon);
+                        window.rbSaveStation(
+                            encodeURIComponent(st.name || 'Radio Station'),
+                            encodeURIComponent(streamUrl),
+                            encodeURIComponent(icon),
+                            subfolder,
+                            btn
+                        );
+                    }
+                });
+            }
         } catch (e) {
             body.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 30px;">Error connecting to Radio Browser API. Please verify network connectivity.</div>';
         }
     }
 
-    window.rbPlayStation = async function (uuid, encUrl) {
+    window.rbPlayStation = async function (uuid, encUrl, btn) {
+        const origText = btn ? btn.textContent : '';
+        if (btn) btn.textContent = '⏳...';
         try {
             const fd = new FormData();
             fd.append('action', 'play');
             fd.append('uuid', uuid);
             fd.append('url', decodeURIComponent(encUrl));
-            await fetch(RB_API_URL, { method: 'POST', body: fd });
-            if (window.notify) window.notify('Radio Browser', 'Streaming started on rAudio');
-            else if (typeof window.banner === 'function') window.banner('Radio Browser', 'Streaming started', 'webradio');
+            const res = await fetch(RB_API_URL, { method: 'POST', body: fd });
+            const json = await res.json();
+            if (btn) btn.textContent = json.success ? '▶ Playing' : '✕ Error';
+            if (typeof window.BANNER === 'function') window.BANNER('webradio', 'Radio Browser', json.success ? 'Streaming started' : (json.error || 'Play error'));
+            else if (window.notify) window.notify('Radio Browser', 'Streaming started on rAudio');
         } catch (e) {
+            if (btn) btn.textContent = '✕ Error';
             console.error('[RadioBrowser Hook] Play error:', e);
+        } finally {
+            if (btn) setTimeout(() => { btn.textContent = origText || '▶ Play'; }, 2200);
         }
     };
 
-    window.rbSaveStation = async function (encName, encUrl, encIcon, subfolder) {
+    function getCurrentWebRadioDir() {
+        const libPathEl = document.getElementById('lib-path');
+        const p = libPathEl ? (libPathEl.textContent || '').trim() : '';
+        if (p.startsWith('/srv/http/data/webradio') && !p.includes('..')) {
+            return p.replace(/\/+$/, '');
+        }
+        const lidirs = document.querySelectorAll('#lib-title a .lidir');
+        if (lidirs && lidirs.length) {
+            const last = (lidirs[lidirs.length - 1].textContent || '').trim();
+            if (last.startsWith('/srv/http/data/webradio') && !last.includes('..')) {
+                return last.replace(/\/+$/, '');
+            }
+        }
+        return '/srv/http/data/webradio';
+    }
+
+    function setModalStatus(msg, isError) {
+        const statusEl = document.getElementById('rb-modal-status');
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.style.display = 'block';
+        statusEl.style.background = isError ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)';
+        statusEl.style.color = isError ? '#fca5a5' : '#6ee7b7';
+    }
+
+    function refreshRaudioWebRadio(savedDir) {
+        let targetPath = getCurrentWebRadioDir();
+        if (savedDir && typeof savedDir === 'string' && savedDir.startsWith('/srv/http/data/webradio') && !savedDir.includes('..')) {
+            // savedDir is the new station folder itself; its parent is the active library folder
+            const parentDir = savedDir.replace(/\/+$/, '').replace(/\/[^/]+$/, '');
+            if (parentDir.startsWith('/srv/http/data/webradio')) {
+                targetPath = parentDir;
+            }
+        }
+        if (!targetPath || !targetPath.startsWith('/srv/http/data/webradio')) {
+            targetPath = '/srv/http/data/webradio';
+        }
+        try {
+            if (typeof window.LIST === 'function' && window.LIBRARY && typeof window.LIBRARY.list === 'function') {
+                const gmode = (window.V && window.V.mode && window.V.mode.endsWith('radio')) ? window.V.mode : 'webradio';
+                if (window.V) window.V.mode = gmode;
+                window.LIST({ library: 'radio', string: targetPath, gmode: gmode }, function (html) {
+                    window.LIBRARY.list({
+                        html: html,
+                        modetitle: targetPath === '/srv/http/data/' + gmode ? gmode.toUpperCase() : targetPath,
+                        path: targetPath
+                    });
+                });
+                return;
+            }
+            if (window.jQuery) {
+                const $lidir = window.jQuery('#lib-title a').filter(function () {
+                    const txt = window.jQuery(this).find('.lidir').text().trim();
+                    return txt.startsWith('/srv/http/data/webradio') && txt.replace(/\/+$/, '') === targetPath;
+                });
+                if ($lidir.length) {
+                    $lidir.last().trigger('click');
+                    return;
+                }
+                const $webradioMode = window.jQuery('.mode.webradio, #mode-webradio');
+                if ($webradioMode.length) {
+                    $webradioMode.first().trigger('click');
+                    return;
+                }
+            }
+            if (typeof window.list === 'function') {
+                window.list();
+            } else if (typeof window.renderLibrary === 'function') {
+                window.renderLibrary();
+            }
+        } catch (e) {
+            console.warn('[RadioBrowser Hook] Refresh warning:', e);
+        }
+    }
+
+    window.rbSaveStation = async function (encName, encUrl, encIcon, subfolder, btn) {
+        const stationName = decodeURIComponent(encName || '');
+        const stationUrl = decodeURIComponent(encUrl || '');
+        const stationIcon = decodeURIComponent(encIcon || '');
+        const targetDir = getCurrentWebRadioDir();
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Saving...';
+        }
         try {
             const fd = new FormData();
             fd.append('action', 'save_webradio');
-            fd.append('name', decodeURIComponent(encName));
-            fd.append('url', decodeURIComponent(encUrl));
-            fd.append('icon', decodeURIComponent(encIcon));
-            fd.append('subfolder', subfolder);
+            fd.append('name', stationName);
+            fd.append('url', stationUrl);
+            fd.append('icon', stationIcon);
+            fd.append('subfolder', subfolder || 'Web Radio');
+            fd.append('target_dir', targetDir);
             const res = await fetch(RB_API_URL, { method: 'POST', body: fd });
+            if (!res.ok) {
+                throw new Error('HTTP ' + res.status + ' from ' + RB_API_URL);
+            }
             const json = await res.json();
-            if (json.success) {
-                alert('Saved "' + decodeURIComponent(encName) + '" to /srv/http/data/webradio/' + subfolder + ' (Directory/data format)!');
-                // Trigger rAudio UI refresh if function exists
-                if (typeof window.list === 'function') window.list();
-                else if (typeof window.renderLibrary === 'function') window.renderLibrary();
-                const modal = document.getElementById('rb-quick-results-modal');
-                if (modal) modal.style.display = 'none';
+            if (json && json.success) {
+                if (btn) {
+                    btn.textContent = '✓ Added';
+                    btn.style.background = '#059669';
+                    btn.style.borderColor = '#10b981';
+                    btn.style.color = '#fff';
+                }
+                setModalStatus('✓ Added "' + (json.saved || stationName) + '" to ' + (json.dir || targetDir), false);
+                if (typeof window.BANNER === 'function') {
+                    window.BANNER('webradio', 'Radio Browser', 'Added: ' + stationName);
+                } else if (window.notify) {
+                    window.notify('Radio Browser', 'Saved "' + stationName + '" to Web Radio');
+                }
+                refreshRaudioWebRadio(json.dir);
+            } else {
+                const errMsg = (json && (json.error || json.output)) || 'Save failed';
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '✕ Retry';
+                }
+                setModalStatus('✕ ' + errMsg, true);
+                if (typeof window.BANNER === 'function') {
+                    window.BANNER('webradio', 'Radio Browser Error', errMsg);
+                } else {
+                    console.error('[RadioBrowser Hook] Save error:', errMsg);
+                }
             }
         } catch (e) {
-            alert('Failed to save station: ' + e.message);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '✕ Retry';
+            }
+            setModalStatus('✕ Error saving station: ' + e.message, true);
+            if (typeof window.BANNER === 'function') {
+                window.BANNER('webradio', 'Radio Browser Error', e.message);
+            }
+            console.error('[RadioBrowser Hook] Failed to save station:', e);
         }
     };
 
@@ -597,48 +761,48 @@
         };
     };
 
-    // Safeguard AJAX requests to library.php: ensure 'mode' is present when library is 'radio' or 'webradio'
-    // Prevents PHP Warning: Undefined variable $MODE in /srv/http/library.php on line 484
-    function patchLibraryRequests() {
-        if (window.jQuery && !window._rbAjaxPatched) {
-            window._rbAjaxPatched = true;
-            window.jQuery.ajaxPrefilter(function (options) {
-                if (options.url && (options.url === 'library.php' || options.url.endsWith('/library.php'))) {
-                    if (typeof options.data === 'string') {
-                        if (options.data.includes('library=radio') && !options.data.includes('mode=')) {
-                            options.data += '&mode=webradio';
-                        }
-                    } else if (typeof options.data === 'object' && options.data) {
-                        if (options.data.library === 'radio' && !options.data.mode) {
-                            options.data.mode = options.data.gmode || 'webradio';
-                        }
-                    }
+    // Ensure Web Radio folder elements (<li class="dir">) NEVER keep data-mode="webradio" / "dabradio"
+    // Upstream rAudio main.js: `l_moderadio = l_mode.endsWith('radio') // radio .dir has no mode`.
+    // When data-mode ends with 'radio' on a .dir item, clicking the folder opens #menu-wrdir instead of entering the folder!
+    function fixRadioDirDataMode() {
+        const dirs = document.querySelectorAll('#lib-list li.dir[data-mode], #search-list li.dir[data-mode]');
+        if (!dirs || !dirs.length) return;
+        dirs.forEach(function (el) {
+            const attrMode = (el.getAttribute('data-mode') || '').trim();
+            if (attrMode && attrMode.endsWith('radio')) {
+                el.setAttribute('data-mode', '');
+            }
+            if (window.jQuery) {
+                const $el = window.jQuery(el);
+                const jqMode = $el.data('mode');
+                if (typeof jqMode === 'string' && jqMode.endsWith('radio')) {
+                    $el.data('mode', '');
                 }
-            });
-        }
-        if (typeof window.LIST === 'function' && !window._rbListPatched) {
-            window._rbListPatched = true;
-            const origList = window.LIST;
-            window.LIST = function (query, callback, json) {
-                if (query && query.library === 'radio' && !query.mode) {
-                    query.mode = query.gmode || 'webradio';
-                }
-                return origList(query, callback, json);
-            };
-        }
+            }
+        });
     }
-    patchLibraryRequests();
-    window.addEventListener('DOMContentLoaded', patchLibraryRequests);
+
+    function onDomOrViewUpdate() {
+        fixRadioDirDataMode();
+        injectSearchBar();
+    }
+
+    if (window.jQuery && !window._rbAjaxCompleteBound) {
+        window._rbAjaxCompleteBound = true;
+        window.jQuery(document).ajaxComplete(function () {
+            fixRadioDirDataMode();
+        });
+    }
 
     // Auto-mount on DOM readiness and observe view mutations
     if (document.readyState === 'loading') {
-        window.addEventListener('DOMContentLoaded', injectSearchBar);
+        window.addEventListener('DOMContentLoaded', onDomOrViewUpdate);
     } else {
-        injectSearchBar();
+        onDomOrViewUpdate();
     }
 
     const observer = new MutationObserver(function () {
-        injectSearchBar();
+        onDomOrViewUpdate();
     });
 
     observer.observe(document.body || document.documentElement, {
@@ -649,9 +813,9 @@
     });
 
     // Handle history/hash navigation
-    window.addEventListener('hashchange', injectSearchBar);
-    window.addEventListener('popstate', injectSearchBar);
+    window.addEventListener('hashchange', onDomOrViewUpdate);
+    window.addEventListener('popstate', onDomOrViewUpdate);
 
     // Periodic check for rAudio SPA navigation
-    setInterval(injectSearchBar, 800);
+    setInterval(onDomOrViewUpdate, 800);
 })();

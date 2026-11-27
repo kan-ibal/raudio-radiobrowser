@@ -5,8 +5,21 @@
  * Handles search queries, MPD playback, and saving stations in <Directory>/data format
  */
 
-$action = $_GET['action'] ?? $_POST['action'] ?? '';
-$USER_AGENT = 'rAudio-RadioBrowser-Addon/1.0.0 ( https://github.com/kan-ibal/raudio-radiobrowser)';
+@setlocale(LC_CTYPE, 'C.UTF-8', 'en_US.UTF-8', 'en_US.utf8', '');
+
+$jsonBody = [];
+if (isset($_SERVER['CONTENT_TYPE']) && stripos($_SERVER['CONTENT_TYPE'], 'application/json') !== false) {
+    $rawInput = file_get_contents('php://input');
+    if ($rawInput) {
+        $decoded = json_decode($rawInput, true);
+        if (is_array($decoded)) {
+            $jsonBody = $decoded;
+        }
+    }
+}
+
+$action = $_GET['action'] ?? $_POST['action'] ?? $jsonBody['action'] ?? '';
+$USER_AGENT = 'rAudio-RadioBrowser/1.0 ( https://github.com/kan-ibal/raudio-radiobrowser)';
 
 // If accessed with no action or ?ui=1, serve standalone UI
 if (empty($action) || $action === 'ui' || isset($_GET['ui'])) {
@@ -25,6 +38,45 @@ header('Access-Control-Allow-Headers: Content-Type, Accept');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
+}
+
+function run_rb_bash($args) {
+    $script = '/srv/http/bash/radiobrowser.sh';
+    if (!file_exists($script)) {
+        return ['status' => 127, 'output' => 'Missing ' . $script, 'json' => null];
+    }
+
+    $prefix = '';
+    $sudoBin = file_exists('/bin/sudo') ? '/bin/sudo' : (file_exists('/usr/bin/sudo') ? '/usr/bin/sudo' : '');
+    if ($sudoBin !== '' && is_executable($sudoBin)) {
+        $sudoOut = [];
+        $sudoStatus = 1;
+        exec($sudoBin . ' -n true 2>/dev/null', $sudoOut, $sudoStatus);
+        if ($sudoStatus === 0) {
+            $prefix = $sudoBin . ' -n ';
+        }
+    }
+
+    $escapedArgs = array_map('escapeshellarg', $args);
+    $cmd = $prefix . escapeshellarg($script) . ' ' . implode(' ', $escapedArgs) . ' 2>&1';
+    $out = [];
+    $st = 1;
+    exec($cmd, $out, $st);
+
+    $rawOutput = trim(implode("\n", $out));
+    $parsed = null;
+    for ($i = count($out) - 1; $i >= 0; $i--) {
+        $line = trim($out[$i]);
+        if ($line !== '' && ($line[0] === '{' || $line[0] === '[')) {
+            $candidate = json_decode($line, true);
+            if (is_array($candidate)) {
+                $parsed = $candidate;
+                break;
+            }
+        }
+    }
+
+    return ['status' => $st, 'output' => $rawOutput, 'json' => $parsed];
 }
 
 function fetch_rb($endpoint, $params = []) {
@@ -70,7 +122,7 @@ function normalize_station_icon($icon) {
 
 switch ($action) {
     case 'search':
-        $req = array_merge($_GET, $_POST);
+        $req = array_merge($_GET, $_POST, $jsonBody);
         $params = [];
 
         // 1. Station Name
@@ -126,8 +178,8 @@ switch ($action) {
         break;
 
     case 'play':
-        $uuid = $_POST['uuid'] ?? $_GET['uuid'] ?? '';
-        $url = $_POST['url'] ?? $_GET['url'] ?? '';
+        $uuid = $_POST['uuid'] ?? $_GET['uuid'] ?? $jsonBody['uuid'] ?? '';
+        $url = $_POST['url'] ?? $_GET['url'] ?? $jsonBody['url'] ?? '';
         if ($uuid && !$url) {
             $resolved = fetch_rb('/json/url/' . urlencode($uuid));
             if (!empty($resolved['url'])) {
@@ -138,39 +190,50 @@ switch ($action) {
             echo json_encode(['success' => false, 'error' => 'Could not resolve stream URL']);
             exit;
         }
-        exec('/srv/http/bash/radiobrowser.sh play ' . escapeshellarg($url), $output, $status);
-        echo json_encode(['success' => $status === 0, 'url' => $url, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['play', $url]);
+        $ok = ($run['status'] === 0) && (!is_array($run['json']) || !isset($run['json']['success']) || $run['json']['success'] === true);
+        echo json_encode([
+            'success' => $ok,
+            'url' => $url,
+            'error' => $ok ? null : ($run['json']['error'] ?? $run['output']),
+            'output' => $run['output']
+        ]);
         break;
 
     case 'save_webradio':
-        $name = trim($_POST['name'] ?? $_GET['name'] ?? 'Radio Station');
-        $url = trim($_POST['url'] ?? $_GET['url'] ?? '');
-        $icon = normalize_station_icon($_POST['icon'] ?? $_GET['icon'] ?? '');
-        $subfolder = trim($_POST['subfolder'] ?? $_GET['subfolder'] ?? '');
+        $name = trim($_POST['name'] ?? $_GET['name'] ?? $jsonBody['name'] ?? 'Radio Station');
+        $url = trim($_POST['url'] ?? $_GET['url'] ?? $jsonBody['url'] ?? '');
+        $icon = normalize_station_icon($_POST['icon'] ?? $_GET['icon'] ?? $jsonBody['icon'] ?? '');
+        $subfolder = trim($_POST['subfolder'] ?? $_GET['subfolder'] ?? $jsonBody['subfolder'] ?? '');
+        $targetDir = trim($_POST['target_dir'] ?? $_GET['target_dir'] ?? $jsonBody['target_dir'] ?? '');
 
         if (!$name || !$url) {
             echo json_encode(['success' => false, 'error' => 'Missing station name or URL']);
             exit;
         }
 
-        $cmd = '/srv/http/bash/radiobrowser.sh save ' .
-            escapeshellarg($name) . ' ' .
-            escapeshellarg($url) . ' ' .
-            escapeshellarg($icon) . ' ' .
-            escapeshellarg($subfolder);
+        $run = run_rb_bash(['save', $name, $url, $icon, $subfolder, $targetDir]);
+        $json = $run['json'];
+        $ok = ($run['status'] === 0) && is_array($json) && !empty($json['success']);
 
-        exec($cmd, $out, $st);
-        echo json_encode(['success' => $st === 0, 'output' => implode("\n", $out)]);
+        echo json_encode([
+            'success' => $ok,
+            'saved' => is_array($json) ? ($json['saved'] ?? $name) : $name,
+            'path' => is_array($json) ? ($json['path'] ?? null) : null,
+            'dir' => is_array($json) ? ($json['dir'] ?? null) : null,
+            'error' => $ok ? null : (is_array($json) && !empty($json['error']) ? $json['error'] : ($run['output'] ?: 'Failed to save station')),
+            'output' => $run['output']
+        ]);
         break;
 
     case 'convert':
-        exec('/srv/http/bash/radiobrowser.sh convert', $output, $status);
-        echo json_encode(['success' => $status === 0, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['convert']);
+        echo json_encode(['success' => $run['status'] === 0, 'output' => $run['output']]);
         break;
 
     case 'presets':
-        exec('/srv/http/bash/radiobrowser.sh presets', $output, $status);
-        echo json_encode(['success' => $status === 0, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['presets']);
+        echo json_encode(['success' => $run['status'] === 0, 'output' => $run['output']]);
         break;
 
     default:

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# rAudio Radio Browser Native Addon Installer
+# rAudio Radio Browser Addon Installer
 # executed standalone via SSH on Raspberry Pi
 # https://github.com/kan-ibal/raudio-radiobrowser
 # ==============================================================================
@@ -26,13 +26,15 @@ echo "==> Target Architecture: Arch Linux ARM / Raspberry Pi"
 echo "==> [1/7] Initializing /srv/http/data/webradio"
 mkdir -p "$DIR_APP" "$DIR_BASH" "$DIR_WEBRADIO" "$DIR_RB_ROOT" \
          "$DIR_RADIOBROWSER_WEB" "$DIR_DATA/radiobrowser" "$DIR_ADDONS" "$DIR_SYSTEM" "$DIR_ASSETS_JS"
+chmod 775 "$DIR_WEBRADIO" "$DIR_RB_ROOT" 2>/dev/null || true
+chown http:http "$DIR_WEBRADIO" "$DIR_RB_ROOT" 2>/dev/null || true
 
 # 2. Deploy native bash engine with Directory/data format
 echo "==> [2/7] Installing native bash engine at $DIR_BASH/radiobrowser.sh..."
 cat <<'ENGINE_EOF' > "$DIR_BASH/radiobrowser.sh"
 #!/bin/bash
 # ==============================================================================
-# rAudio Radio Browser Native Bash Engine
+# rAudio Radio Browser Bash Engine
 # Target Path on rAudio: /srv/http/bash/radiobrowser.sh
 # Provides native CLI and background utilities for rAudio (Arch Linux ARM / MPD / Redis)
 # ==============================================================================
@@ -46,7 +48,7 @@ DIR_RB_ROOT="$DIR_WEBRADIO/Radio Browser"
 DIR_MPD_WEBRADIO="/mnt/MPD/Webradio/Radio Browser"
 DIR_RADIOBROWSER_WEB="/srv/http/radiobrowser"
 
-USER_AGENT="rAudio-RadioBrowser-Addon/1.0.0 (https://github.com/kan-ibal/raudio-radiobrowser)"
+USER_AGENT="rAudio-RadioBrowser-Addon/1.0 (https://github.com/kan-ibal/raudio-radiobrowser)"
 MIRRORS=(
     "https://de1.api.radio-browser.info"
     "https://nl1.api.radio-browser.info"
@@ -196,32 +198,49 @@ cmd_save() {
     local url="$2"
     local icon="$3"
     local subfolder="$4"
+    local target_dir="$5"
 
     [[ -z "$name" || -z "$url" ]] && { echo '{"success":false,"error":"Missing name or url"}'; return 1; }
 
     local target_parent="$DIR_RB_ROOT"
-    if [[ -n "$subfolder" && "$subfolder" != "." ]]; then
-        target_parent="$DIR_RB_ROOT/$subfolder"
+    if [[ -n "$target_dir" && "$target_dir" == /srv/http/data/webradio* && "$target_dir" != *".."* ]]; then
+        target_parent="${target_dir%/}"
+    elif [[ -n "$subfolder" && "$subfolder" != "." ]]; then
+        local clean_sub
+        clean_sub=$(echo "$subfolder" | tr -d '\\:*?"<>|\r\n' | sed 's|\.\.||g; s|^/*||; s|/*$||')
+        [[ -n "$clean_sub" ]] && target_parent="$DIR_RB_ROOT/$clean_sub"
     fi
 
-    mkdir -p "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent"
+    if ! mkdir -p "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent" 2>/dev/null; then
+        echo "{\"success\":false,\"error\":\"Cannot create directory $target_parent (permission denied)\"}"
+        return 1
+    fi
+    chmod 775 "$DIR_WEBRADIO" "$DIR_RB_ROOT" "$target_parent" 2>/dev/null || true
 
     # Clean station folder name
     local clean_name
-    clean_name=$(echo "$name" | tr -d '/\\:*?"<>|' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //;s/ $//')
+    clean_name=$(echo "$name" | tr -d '/\\:*?"<>|\r\n' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //;s/ $//')
     [[ -z "$clean_name" ]] && clean_name="Station_$(date +%s)"
 
     # NEW FORMAT: Station is a Directory, with a 'data' file containing the stream hyperlink
     local station_dir="$target_parent/$clean_name"
-    mkdir -p "$station_dir"
+    if ! mkdir -p "$station_dir" 2>/dev/null; then
+        echo "{\"success\":false,\"error\":\"Cannot create station directory $station_dir\"}"
+        return 1
+    fi
 
-    # Write stream hyperlink into data file
-    printf "%s\n" "$url" > "$station_dir/data"
+    # Write stream hyperlink into data file and verify write
+    if ! printf "%s\n" "$url" > "$station_dir/data" 2>/dev/null || [[ ! -s "$station_dir/data" ]]; then
+        echo "{\"success\":false,\"error\":\"Cannot write $station_dir/data\"}"
+        return 1
+    fi
     chmod 664 "$station_dir/data" 2>/dev/null || true
 
     local regex_b64='^data:image/svg\+xml;base64,(.+)'
     if [[ -n "$icon" && "$icon" =~ ^https?:// ]]; then
-        curl -sL --max-time 6 "$icon" -o "$station_dir/coverart.jpg" 2>/dev/null || true
+        if ! curl -fsSL --max-time 6 "$icon" -o "$station_dir/coverart.jpg" 2>/dev/null; then
+            rm -f "$station_dir/coverart.jpg" 2>/dev/null || true
+        fi
         if [[ -s "$station_dir/coverart.jpg" ]]; then
             chmod 664 "$station_dir/coverart.jpg" 2>/dev/null || true
             cp -f "$station_dir/coverart.jpg" "$station_dir/cover.jpg" 2>/dev/null || true
@@ -254,7 +273,7 @@ cmd_save() {
         local mpd_target="$DIR_MPD_WEBRADIO"
         [[ -n "$subfolder" && "$subfolder" != "." ]] && mpd_target="$DIR_MPD_WEBRADIO/$subfolder"
         mkdir -p "$mpd_target" 2>/dev/null || true
-        cat <<M3U_EOF > "$mpd_target/$clean_name.m3u"
+        cat <<M3U_EOF > "$mpd_target/$clean_name.m3u" 2>/dev/null || true
 #EXTM3U
 #EXTINF:-1,$clean_name
 $url
@@ -264,14 +283,24 @@ M3U_EOF
     fi
 
     chmod 775 "$station_dir" 2>/dev/null || true
-    chown -R http:http "$station_dir" 2>/dev/null || true
+    chown -R http:http "$target_parent" 2>/dev/null || chown -R http:http "$station_dir" 2>/dev/null || true
 
-    # Notify rAudio Redis pub/sub & MPD
+    # Trigger native rAudio webradioCount() + radiolist WebSocket push (with Redis/MPC fallbacks)
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
-    echo "{\"success\":true,\"saved\":\"$clean_name\",\"path\":\"$station_dir/data\",\"dir\":\"$station_dir\"}"
+    local esc_name esc_path esc_dir
+    esc_name=${clean_name//\"/\\\"}
+    esc_path="${station_dir//\"/\\\"}/data"
+    esc_dir=${station_dir//\"/\\\"}
+    echo "{\"success\":true,\"saved\":\"$esc_name\",\"path\":\"$esc_path\",\"dir\":\"$esc_dir\"}"
 }
 
 # 4. Probe ICY headers for high-fidelity specs
@@ -390,8 +419,14 @@ cmd_move_images() {
     fi
 
     # Trigger rAudio database refresh
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
     echo "==> Successfully moved $count images to station folders with data file."
@@ -399,6 +434,9 @@ cmd_move_images() {
 }
 
 # 6. Fix rAudio upstream PHP 8 Warning: Undefined variable $MODE in /srv/http/library.php on line 484
+# IMPORTANT: Radio folder <li class="dir"> MUST have data-mode="" (empty), NOT "webradio".
+# rAudio assets/js/main.js checks: `l_moderadio = l_mode.endsWith('radio') // radio .dir has no mode`.
+# If data-mode="webradio" is set on .dir, clicking the folder opens #menu-wrdir instead of entering it!
 cmd_fix_library_php() {
     local target="/srv/http/library.php"
     if [[ ! -f "$target" ]]; then
@@ -406,31 +444,34 @@ cmd_fix_library_php() {
         return 0
     fi
 
-    echo "==> Inspecting $target for undefined variable \$MODE warning..."
+    echo "==> Inspecting $target for undefined variable \$MODE and folder data-mode..."
     [[ ! -f "${target}.bak" ]] && cp -f "$target" "${target}.bak" 2>/dev/null || true
 
     local patched=0
 
-    # 1. Add $MODE and $GMODE to global scope inside function htmlRadio()
-    if grep -q "function htmlRadio()" "$target"; then
-        if grep -A 2 "function htmlRadio()" "$target" | grep -q 'global .*subdirs;' && ! grep -A 2 "function htmlRadio()" "$target" | grep -q 'MODE'; then
-            sed -i '/function htmlRadio()/,/subdirs;/ s/subdirs;/subdirs, $MODE, $GMODE;\n\t$MODE = $MODE ?? $GMODE ?? "webradio";/' "$target"
-            echo "    [Fixed] Added \$MODE, \$GMODE to htmlRadio() global declaration in $target"
-            patched=1
-        fi
+    # 1. Revert any previous addon patch inside htmlList() back to upstream data-mode="'.$MODE.'"
+    if grep -q 'data-mode="\x27\.( \$MODE ?? \$GMODE' "$target" || grep -q 'data-mode=".*\$GMODE' "$target"; then
+        sed -i '/function htmlList()/,/function htmlRadio()/ s/data-mode="\x27\.( \$MODE ?? \$GMODE ?? "[^"]*" )\.\x27"/data-mode="\x27.\$MODE.\x27"/g' "$target"
+        patched=1
     fi
 
-    # 2. Safeguard line 484 directly: data-mode="'.$MODE.'"
-    if grep -q 'data-mode=".*MODE' "$target"; then
-        sed -i 's/data-mode=".*\$MODE.*"/data-mode="\x27.( $MODE ?? $GMODE ?? "webradio" ).\x27"/g' "$target"
-        echo "    [Fixed] Safeguarded line 484 data-mode in $target"
-        patched=1
+    # 2. Inside htmlRadio(), remove any injected $MODE = "webradio" and ensure <li class="dir"> has data-mode=""
+    if grep -q "function htmlRadio()" "$target"; then
+        if grep -A 25 "function htmlRadio()" "$target" | grep -qE 'MODE|<li class="dir" data-mode="[^"]'; then
+            sed -i '/function htmlRadio()/,/function htmlTrack()/ {
+                s/, \$MODE, \$GMODE;/;/
+                /\$MODE = \$MODE ?? \$GMODE/d
+                /<li class="dir"/ s/data-mode=".*" \x27\.\$dataindex/data-mode="" \x27.\$dataindex/
+            }' "$target"
+            echo "    [Fixed] Set <li class=\"dir\" data-mode=\"\"> in htmlRadio() in $target"
+            patched=1
+        fi
     fi
 
     if [[ $patched -eq 1 ]]; then
         chmod 644 "$target" 2>/dev/null || true
         chown http:http "$target" 2>/dev/null || true
-        echo "==> Successfully patched $target to eliminate undefined \$MODE warning."
+        echo "==> Successfully patched $target (fixed \$MODE warning & preserved folder navigation)."
     else
         echo "==> $target already patched or no match needed."
     fi
@@ -507,10 +548,16 @@ cmd_presets() {
     chmod -R 775 "$DIR_RB_ROOT" 2>/dev/null || true
     chown -R http:http "$DIR_RB_ROOT" 2>/dev/null || true
 
-    # Redis notify
+    # Trigger native rAudio webradioCount + Redis/MPC notify
+    if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+        (
+            . /srv/http/bash/common.sh
+            . /srv/http/bash/cmd-function.sh
+            webradioCount
+        ) &>/dev/null || true
+    fi
     command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
     command -v redis-cli &>/dev/null && redis-cli publish notify '{"title":"Radio Browser","text":"Web Radio stations updated in <Directory>/data format"}' &>/dev/null || true
-    [[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
     command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
     echo "==> Curated stations seeded into $DIR_RB_ROOT in Directory/data format"
@@ -519,7 +566,7 @@ cmd_presets() {
 case "$1" in
     search)       shift; cmd_search "$@" ;;
     play)         cmd_play "$2" ;;
-    save)         cmd_save "$2" "$3" "$4" "$5" ;;
+    save)         cmd_save "$2" "$3" "$4" "$5" "$6" ;;
     move-images)  cmd_move_images ;;
     convert)      cmd_move_images ;;
     fix-php)      cmd_fix_library_php ;;
@@ -552,8 +599,21 @@ cat <<'PHP_EOF' > "$DIR_APP/radiobrowser.php"
  * Handles search queries, MPD playback, and saving stations in <Directory>/data format
  */
 
-$action = $_GET['action'] ?? $_POST['action'] ?? '';
-$USER_AGENT = 'rAudio-RadioBrowser-Addon/1.0.0 ( https://github.com/kan-ibal/raudio-radiobrowser)';
+@setlocale(LC_CTYPE, 'C.UTF-8', 'en_US.UTF-8', 'en_US.utf8', '');
+
+$jsonBody = [];
+if (isset($_SERVER['CONTENT_TYPE']) && stripos($_SERVER['CONTENT_TYPE'], 'application/json') !== false) {
+    $rawInput = file_get_contents('php://input');
+    if ($rawInput) {
+        $decoded = json_decode($rawInput, true);
+        if (is_array($decoded)) {
+            $jsonBody = $decoded;
+        }
+    }
+}
+
+$action = $_GET['action'] ?? $_POST['action'] ?? $jsonBody['action'] ?? '';
+$USER_AGENT = 'rAudio-RadioBrowser/1.0 ( https://github.com/kan-ibal/raudio-radiobrowser)';
 
 // If accessed with no action or ?ui=1, serve standalone UI
 if (empty($action) || $action === 'ui' || isset($_GET['ui'])) {
@@ -572,6 +632,45 @@ header('Access-Control-Allow-Headers: Content-Type, Accept');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
+}
+
+function run_rb_bash($args) {
+    $script = '/srv/http/bash/radiobrowser.sh';
+    if (!file_exists($script)) {
+        return ['status' => 127, 'output' => 'Missing ' . $script, 'json' => null];
+    }
+
+    $prefix = '';
+    $sudoBin = file_exists('/bin/sudo') ? '/bin/sudo' : (file_exists('/usr/bin/sudo') ? '/usr/bin/sudo' : '');
+    if ($sudoBin !== '' && is_executable($sudoBin)) {
+        $sudoOut = [];
+        $sudoStatus = 1;
+        exec($sudoBin . ' -n true 2>/dev/null', $sudoOut, $sudoStatus);
+        if ($sudoStatus === 0) {
+            $prefix = $sudoBin . ' -n ';
+        }
+    }
+
+    $escapedArgs = array_map('escapeshellarg', $args);
+    $cmd = $prefix . escapeshellarg($script) . ' ' . implode(' ', $escapedArgs) . ' 2>&1';
+    $out = [];
+    $st = 1;
+    exec($cmd, $out, $st);
+
+    $rawOutput = trim(implode("\n", $out));
+    $parsed = null;
+    for ($i = count($out) - 1; $i >= 0; $i--) {
+        $line = trim($out[$i]);
+        if ($line !== '' && ($line[0] === '{' || $line[0] === '[')) {
+            $candidate = json_decode($line, true);
+            if (is_array($candidate)) {
+                $parsed = $candidate;
+                break;
+            }
+        }
+    }
+
+    return ['status' => $st, 'output' => $rawOutput, 'json' => $parsed];
 }
 
 function fetch_rb($endpoint, $params = []) {
@@ -617,7 +716,7 @@ function normalize_station_icon($icon) {
 
 switch ($action) {
     case 'search':
-        $req = array_merge($_GET, $_POST);
+        $req = array_merge($_GET, $_POST, $jsonBody);
         $params = [];
 
         // 1. Station Name
@@ -673,8 +772,8 @@ switch ($action) {
         break;
 
     case 'play':
-        $uuid = $_POST['uuid'] ?? $_GET['uuid'] ?? '';
-        $url = $_POST['url'] ?? $_GET['url'] ?? '';
+        $uuid = $_POST['uuid'] ?? $_GET['uuid'] ?? $jsonBody['uuid'] ?? '';
+        $url = $_POST['url'] ?? $_GET['url'] ?? $jsonBody['url'] ?? '';
         if ($uuid && !$url) {
             $resolved = fetch_rb('/json/url/' . urlencode($uuid));
             if (!empty($resolved['url'])) {
@@ -685,39 +784,50 @@ switch ($action) {
             echo json_encode(['success' => false, 'error' => 'Could not resolve stream URL']);
             exit;
         }
-        exec('/srv/http/bash/radiobrowser.sh play ' . escapeshellarg($url), $output, $status);
-        echo json_encode(['success' => $status === 0, 'url' => $url, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['play', $url]);
+        $ok = ($run['status'] === 0) && (!is_array($run['json']) || !isset($run['json']['success']) || $run['json']['success'] === true);
+        echo json_encode([
+            'success' => $ok,
+            'url' => $url,
+            'error' => $ok ? null : ($run['json']['error'] ?? $run['output']),
+            'output' => $run['output']
+        ]);
         break;
 
     case 'save_webradio':
-        $name = trim($_POST['name'] ?? $_GET['name'] ?? 'Radio Station');
-        $url = trim($_POST['url'] ?? $_GET['url'] ?? '');
-        $icon = normalize_station_icon($_POST['icon'] ?? $_GET['icon'] ?? '');
-        $subfolder = trim($_POST['subfolder'] ?? $_GET['subfolder'] ?? '');
+        $name = trim($_POST['name'] ?? $_GET['name'] ?? $jsonBody['name'] ?? 'Radio Station');
+        $url = trim($_POST['url'] ?? $_GET['url'] ?? $jsonBody['url'] ?? '');
+        $icon = normalize_station_icon($_POST['icon'] ?? $_GET['icon'] ?? $jsonBody['icon'] ?? '');
+        $subfolder = trim($_POST['subfolder'] ?? $_GET['subfolder'] ?? $jsonBody['subfolder'] ?? '');
+        $targetDir = trim($_POST['target_dir'] ?? $_GET['target_dir'] ?? $jsonBody['target_dir'] ?? '');
 
         if (!$name || !$url) {
             echo json_encode(['success' => false, 'error' => 'Missing station name or URL']);
             exit;
         }
 
-        $cmd = '/srv/http/bash/radiobrowser.sh save ' .
-            escapeshellarg($name) . ' ' .
-            escapeshellarg($url) . ' ' .
-            escapeshellarg($icon) . ' ' .
-            escapeshellarg($subfolder);
+        $run = run_rb_bash(['save', $name, $url, $icon, $subfolder, $targetDir]);
+        $json = $run['json'];
+        $ok = ($run['status'] === 0) && is_array($json) && !empty($json['success']);
 
-        exec($cmd, $out, $st);
-        echo json_encode(['success' => $st === 0, 'output' => implode("\n", $out)]);
+        echo json_encode([
+            'success' => $ok,
+            'saved' => is_array($json) ? ($json['saved'] ?? $name) : $name,
+            'path' => is_array($json) ? ($json['path'] ?? null) : null,
+            'dir' => is_array($json) ? ($json['dir'] ?? null) : null,
+            'error' => $ok ? null : (is_array($json) && !empty($json['error']) ? $json['error'] : ($run['output'] ?: 'Failed to save station')),
+            'output' => $run['output']
+        ]);
         break;
 
     case 'convert':
-        exec('/srv/http/bash/radiobrowser.sh convert', $output, $status);
-        echo json_encode(['success' => $status === 0, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['convert']);
+        echo json_encode(['success' => $run['status'] === 0, 'output' => $run['output']]);
         break;
 
     case 'presets':
-        exec('/srv/http/bash/radiobrowser.sh presets', $output, $status);
-        echo json_encode(['success' => $status === 0, 'output' => implode("\n", $output)]);
+        $run = run_rb_bash(['presets']);
+        echo json_encode(['success' => $run['status'] === 0, 'output' => $run['output']]);
         break;
 
     default:
@@ -1034,7 +1144,18 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
     <div id="toast" class="toast"></div>
 
     <script>
-        const API_PATH = '/app/radiobrowser.php';
+        const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
+        const API_PATH = BASE_PREFIX + '/app/radiobrowser.php';
+        let currentStations = [];
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         function showToast(msg) {
             const t = document.getElementById('toast');
@@ -1074,7 +1195,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
             }
         }
 
-        const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 24 24'%3E%3C/svg%3E";
+        const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2744%27 height=%2744%27 viewBox=%270 0 24 24%27%3E%3C/svg%3E";
 
         function getStationIcon(fav) {
             if (!fav || typeof fav !== 'string') return EMPTY_ICON;
@@ -1091,38 +1212,71 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
         function renderStations(stations) {
             const grid = document.getElementById('resultsGrid');
             if (!stations || stations.length === 0) {
+                currentStations = [];
                 grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No stations found. Try broadening your query.</div>';
                 return;
             }
 
-            grid.innerHTML = stations.map(s => {
+            currentStations = stations;
+
+            grid.innerHTML = stations.map((s, idx) => {
                 const isLossless = (s.codec || '').toUpperCase() === 'FLAC' || (s.bitrate || 0) >= 900;
                 const icon = getStationIcon(s.favicon);
-                const subfolder = isLossless ? 'FLAC Lossless' : 'Audiophile 320k';
+                const safeName = escapeHtml(s.name || 'Radio Station');
+                const safeTags = escapeHtml(s.tags || s.country || 'Global Stream');
+                const safeCodec = escapeHtml(s.codec || 'MP3');
                 return `
                     <div class="station-card">
                         <div class="station-header">
-                            <img src="${icon}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
+                            <img src="${escapeHtml(icon)}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
                             <div style="flex: 1; min-width: 0;">
-                                <div class="station-title" title="${s.name}">${s.name}</div>
-                                <div class="station-tags">${s.tags || s.country || 'Global Stream'}</div>
+                                <div class="station-title" title="${safeName}">${safeName}</div>
+                                <div class="station-tags">${safeTags}</div>
                                 <div class="badges">
-                                    <span class="badge ${isLossless ? 'badge-lossless' : ''}">${s.codec || 'MP3'}</span>
-                                    <span class="badge">${s.bitrate ? s.bitrate + ' kbps' : 'VBR'}</span>
-                                    ${s.countrycode ? `<span class="badge">${s.countrycode}</span>` : ''}
+                                    <span class="badge ${isLossless ? 'badge-lossless' : ''}">${safeCodec}</span>
+                                    <span class="badge">${s.bitrate ? Number(s.bitrate) + ' kbps' : 'VBR'}</span>
+                                    ${s.countrycode ? `<span class="badge">${escapeHtml(s.countrycode)}</span>` : ''}
                                 </div>
                             </div>
                         </div>
                         <div class="actions">
-                            <button class="btn-action btn-play" onclick="playStation('${s.stationuuid}', '${encodeURIComponent(s.url_resolved || s.url)}')">▶ Play</button>
-                            <button class="btn-action" onclick="saveToRaudio('${encodeURIComponent(s.name)}', '${encodeURIComponent(s.url_resolved || s.url)}', '${encodeURIComponent(icon)}', '${subfolder}')">➕ Add to Web Radio</button>
+                            <button type="button" class="btn-action btn-play" data-action="play" data-index="${idx}">▶ Play</button>
+                            <button type="button" class="btn-action" data-action="save" data-index="${idx}">➕ Add to Web Radio</button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            if (!grid._rbDelegated) {
+                grid._rbDelegated = true;
+                grid.addEventListener('click', (evt) => {
+                    const btn = evt.target && evt.target.closest ? evt.target.closest('button[data-action]') : null;
+                    if (!btn) return;
+                    const idx = Number(btn.getAttribute('data-index'));
+                    const st = currentStations[idx];
+                    if (!st) return;
+
+                    const action = btn.getAttribute('data-action');
+                    const streamUrl = st.url_resolved || st.url || '';
+                    if (action === 'play') {
+                        playStation(st.stationuuid || '', encodeURIComponent(streamUrl), btn);
+                    } else if (action === 'save') {
+                        const isLossless = (st.codec || '').toUpperCase() === 'FLAC' || (st.bitrate || 0) >= 900;
+                        const subfolder = isLossless ? 'FLAC Lossless' : ((Number(st.bitrate) || 0) >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                        const icon = getStationIcon(st.favicon);
+                        saveToRaudio(
+                            encodeURIComponent(st.name || 'Radio Station'),
+                            encodeURIComponent(streamUrl),
+                            encodeURIComponent(icon),
+                            subfolder,
+                            btn
+                        );
+                    }
+                });
+            }
         }
 
-        async function playStation(uuid, encUrl) {
+        async function playStation(uuid, encUrl, btn) {
             showToast('Starting stream on rAudio MPD...');
             try {
                 const fd = new FormData();
@@ -1134,31 +1288,55 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
                 if (json.success) {
                     showToast('Playing on rAudio!');
                 } else {
-                    showToast('Stream dispatched to MPD');
+                    showToast(json.error || 'Stream dispatched to MPD');
                 }
             } catch (e) {
                 showToast('Error sending playback command');
             }
         }
 
-        async function saveToRaudio(encName, encUrl, encIcon, subfolder) {
-            showToast('Saving to rAudio /srv/http/data/webradio (' + subfolder + ')...');
+        async function saveToRaudio(encName, encUrl, encIcon, subfolder, btn) {
+            const name = decodeURIComponent(encName || '');
+            const url = decodeURIComponent(encUrl || '');
+            const icon = decodeURIComponent(encIcon || '');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '⏳ Saving...';
+            }
+            showToast('Saving "' + name + '" to rAudio Web Radio (' + subfolder + ')...');
             try {
                 const fd = new FormData();
                 fd.append('action', 'save_webradio');
-                fd.append('name', decodeURIComponent(encName));
-                fd.append('url', decodeURIComponent(encUrl));
-                fd.append('icon', decodeURIComponent(encIcon));
+                fd.append('name', name);
+                fd.append('url', url);
+                fd.append('icon', icon);
                 fd.append('subfolder', subfolder);
                 const res = await fetch(API_PATH, { method: 'POST', body: fd });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status + ' calling ' + API_PATH);
+                }
                 const json = await res.json();
-                if (json.success) {
-                    showToast('Saved to rAudio: ' + subfolder + '/' + decodeURIComponent(encName) + '/data');
+                if (json && json.success) {
+                    if (btn) {
+                        btn.textContent = '✓ Added to Web Radio';
+                        btn.style.background = '#059669';
+                        btn.style.borderColor = '#10b981';
+                    }
+                    showToast('Saved to rAudio: Radio Browser/' + subfolder + '/' + (json.saved || name));
                 } else {
-                    showToast('Failed to save: ' + (json.error || 'Unknown error'));
+                    const errMsg = (json && (json.error || json.output)) || 'Unknown error';
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.textContent = '✕ Retry Add';
+                    }
+                    showToast('Failed to save: ' + errMsg);
                 }
             } catch (e) {
-                showToast('Error saving station');
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '✕ Retry Add';
+                }
+                showToast('Error saving station: ' + e.message);
             }
         }
 
@@ -1207,7 +1385,7 @@ cat <<'PORTAL_PHP_EOF' > "$DIR_RADIOBROWSER_WEB/index.php"
  * Resolves directory requests to /radiobrowser/ and /radiobrowser/?q=...
  * Target: /srv/http/radiobrowser/index.php
  * Repository: https://github.com/kan-ibal/raudio-radiobrowser
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 
 header('Content-Type: text/html; charset=utf-8');
@@ -1255,13 +1433,22 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
  * Injects a Search Field and direct Link to Radio Browser into [Library] -> [Web Radio]
  * Target Path: /srv/http/assets/js/radiobrowser-webradio-hook.js
  * Repository: https://github.com/kan-ibal/raudio-radiobrowser
- * Version: 1.0.0
  */
 (function () {
     'use strict';
 
-    const RB_PORTAL_URL = '/radiobrowser/';
-    const RB_API_URL = '/app/radiobrowser.php';
+    const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
+    const RB_PORTAL_URL = BASE_PREFIX + '/radiobrowser/';
+    const RB_API_URL = BASE_PREFIX + '/app/radiobrowser.php';
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
 
     // Comprehensive detector for rAudio [Library] -> [Web Radio] view
     function isWebRadioView() {
@@ -1719,6 +1906,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
                         </div>
                         <button id="rb-modal-close" style="background: none; border: none; color: #a8a29e; font-size: 20px; cursor: pointer; padding: 4px 8px;">✕</button>
                     </div>
+                    <div id="rb-modal-status" style="display: none; padding: 8px 18px; font-size: 12px; font-weight: 500; border-bottom: 1px solid #292524;"></div>
                     <div id="rb-modal-body" class="rb-modal-body">
                         Loading stations...
                     </div>
@@ -1757,7 +1945,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
                 return;
             }
 
-            const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 24 24'%3E%3C/svg%3E";
+            const EMPTY_ICON = "data:image/svg+xml;utf8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2736%27 height=%2736%27 viewBox=%270 0 24 24%27%3E%3C/svg%3E";
             function getStationIcon(fav) {
                 if (!fav || typeof fav !== 'string') return EMPTY_ICON;
                 const trimmed = fav.trim();
@@ -1770,68 +1958,222 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
                 return trimmed;
             }
 
-            body.innerHTML = stations.map(s => {
+            window._rbQuickStations = stations;
+
+            body.innerHTML = stations.map((s, idx) => {
                 const icon = getStationIcon(s.favicon);
                 const isFlac = (s.codec || '').toUpperCase() === 'FLAC';
-                const subfolder = isFlac ? 'FLAC Lossless' : (s.bitrate >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                const safeName = escapeHtml(s.name || 'Radio Station');
+                const safeCodec = escapeHtml(s.codec || 'MP3');
+                const safeCountry = escapeHtml(s.country || 'Global');
                 return `
                     <div class="rb-station-row">
                         <div class="rb-station-info">
-                            <img src="${icon}" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #1c1917;" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
+                            <img src="${escapeHtml(icon)}" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #1c1917;" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
                             <div style="min-width: 0; flex: 1;">
-                                <div class="rb-station-name" title="${s.name}">${s.name}</div>
+                                <div class="rb-station-name" title="${safeName}">${safeName}</div>
                                 <div class="rb-station-sub">
-                                    <span style="color:${isFlac ? '#10b981' : '#f59e0b'}; font-weight: 600;">${s.codec || 'MP3'}</span>
-                                    · ${s.bitrate || 128} kbps · ${s.country || 'Global'}
+                                    <span style="color:${isFlac ? '#10b981' : '#f59e0b'}; font-weight: 600;">${safeCodec}</span>
+                                    · ${Number(s.bitrate) || 128} kbps · ${safeCountry}
                                 </div>
                             </div>
                         </div>
                         <div class="rb-actions-group">
-                            <button class="rb-btn-mini rb-btn-mini-play" onclick="window.rbPlayStation('${s.stationuuid}', '${encodeURIComponent(s.url_resolved || s.url)}')">▶ Play</button>
-                            <button class="rb-btn-mini rb-btn-mini-save" onclick="window.rbSaveStation('${encodeURIComponent(s.name)}', '${encodeURIComponent(s.url_resolved || s.url)}', '${encodeURIComponent(icon)}', '${subfolder}')">➕ Add</button>
+                            <button type="button" class="rb-btn-mini rb-btn-mini-play" data-rb-action="play" data-rb-idx="${idx}">▶ Play</button>
+                            <button type="button" class="rb-btn-mini rb-btn-mini-save" data-rb-action="save" data-rb-idx="${idx}">➕ Add</button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            if (!body._rbDelegated) {
+                body._rbDelegated = true;
+                body.addEventListener('click', function (evt) {
+                    const btn = evt.target && evt.target.closest ? evt.target.closest('button[data-rb-action]') : null;
+                    if (!btn) return;
+                    const idx = Number(btn.getAttribute('data-rb-idx'));
+                    const list = window._rbQuickStations || [];
+                    const st = list[idx];
+                    if (!st) return;
+
+                    const actionType = btn.getAttribute('data-rb-action');
+                    const streamUrl = st.url_resolved || st.url || '';
+                    if (actionType === 'play') {
+                        window.rbPlayStation(st.stationuuid || '', encodeURIComponent(streamUrl), btn);
+                    } else if (actionType === 'save') {
+                        const isFlac = (st.codec || '').toUpperCase() === 'FLAC';
+                        const subfolder = isFlac ? 'FLAC Lossless' : ((Number(st.bitrate) || 0) >= 256 ? 'Audiophile 320k' : 'Web Radio');
+                        const icon = getStationIcon(st.favicon);
+                        window.rbSaveStation(
+                            encodeURIComponent(st.name || 'Radio Station'),
+                            encodeURIComponent(streamUrl),
+                            encodeURIComponent(icon),
+                            subfolder,
+                            btn
+                        );
+                    }
+                });
+            }
         } catch (e) {
             body.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 30px;">Error connecting to Radio Browser API. Please verify network connectivity.</div>';
         }
     }
 
-    window.rbPlayStation = async function (uuid, encUrl) {
+    window.rbPlayStation = async function (uuid, encUrl, btn) {
+        const origText = btn ? btn.textContent : '';
+        if (btn) btn.textContent = '⏳...';
         try {
             const fd = new FormData();
             fd.append('action', 'play');
             fd.append('uuid', uuid);
             fd.append('url', decodeURIComponent(encUrl));
-            await fetch(RB_API_URL, { method: 'POST', body: fd });
-            if (window.notify) window.notify('Radio Browser', 'Streaming started on rAudio');
-            else if (typeof window.banner === 'function') window.banner('Radio Browser', 'Streaming started', 'webradio');
+            const res = await fetch(RB_API_URL, { method: 'POST', body: fd });
+            const json = await res.json();
+            if (btn) btn.textContent = json.success ? '▶ Playing' : '✕ Error';
+            if (typeof window.BANNER === 'function') window.BANNER('webradio', 'Radio Browser', json.success ? 'Streaming started' : (json.error || 'Play error'));
+            else if (window.notify) window.notify('Radio Browser', 'Streaming started on rAudio');
         } catch (e) {
+            if (btn) btn.textContent = '✕ Error';
             console.error('[RadioBrowser Hook] Play error:', e);
+        } finally {
+            if (btn) setTimeout(() => { btn.textContent = origText || '▶ Play'; }, 2200);
         }
     };
 
-    window.rbSaveStation = async function (encName, encUrl, encIcon, subfolder) {
+    function getCurrentWebRadioDir() {
+        const libPathEl = document.getElementById('lib-path');
+        const p = libPathEl ? (libPathEl.textContent || '').trim() : '';
+        if (p.startsWith('/srv/http/data/webradio') && !p.includes('..')) {
+            return p.replace(/\/+$/, '');
+        }
+        const lidirs = document.querySelectorAll('#lib-title a .lidir');
+        if (lidirs && lidirs.length) {
+            const last = (lidirs[lidirs.length - 1].textContent || '').trim();
+            if (last.startsWith('/srv/http/data/webradio') && !last.includes('..')) {
+                return last.replace(/\/+$/, '');
+            }
+        }
+        return '/srv/http/data/webradio';
+    }
+
+    function setModalStatus(msg, isError) {
+        const statusEl = document.getElementById('rb-modal-status');
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.style.display = 'block';
+        statusEl.style.background = isError ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)';
+        statusEl.style.color = isError ? '#fca5a5' : '#6ee7b7';
+    }
+
+    function refreshRaudioWebRadio(savedDir) {
+        let targetPath = getCurrentWebRadioDir();
+        if (savedDir && typeof savedDir === 'string' && savedDir.startsWith('/srv/http/data/webradio') && !savedDir.includes('..')) {
+            // savedDir is the new station folder itself; its parent is the active library folder
+            const parentDir = savedDir.replace(/\/+$/, '').replace(/\/[^/]+$/, '');
+            if (parentDir.startsWith('/srv/http/data/webradio')) {
+                targetPath = parentDir;
+            }
+        }
+        if (!targetPath || !targetPath.startsWith('/srv/http/data/webradio')) {
+            targetPath = '/srv/http/data/webradio';
+        }
+        try {
+            if (typeof window.LIST === 'function' && window.LIBRARY && typeof window.LIBRARY.list === 'function') {
+                const gmode = (window.V && window.V.mode && window.V.mode.endsWith('radio')) ? window.V.mode : 'webradio';
+                if (window.V) window.V.mode = gmode;
+                window.LIST({ library: 'radio', string: targetPath, gmode: gmode }, function (html) {
+                    window.LIBRARY.list({
+                        html: html,
+                        modetitle: targetPath === '/srv/http/data/' + gmode ? gmode.toUpperCase() : targetPath,
+                        path: targetPath
+                    });
+                });
+                return;
+            }
+            if (window.jQuery) {
+                const $lidir = window.jQuery('#lib-title a').filter(function () {
+                    const txt = window.jQuery(this).find('.lidir').text().trim();
+                    return txt.startsWith('/srv/http/data/webradio') && txt.replace(/\/+$/, '') === targetPath;
+                });
+                if ($lidir.length) {
+                    $lidir.last().trigger('click');
+                    return;
+                }
+                const $webradioMode = window.jQuery('.mode.webradio, #mode-webradio');
+                if ($webradioMode.length) {
+                    $webradioMode.first().trigger('click');
+                    return;
+                }
+            }
+            if (typeof window.list === 'function') {
+                window.list();
+            } else if (typeof window.renderLibrary === 'function') {
+                window.renderLibrary();
+            }
+        } catch (e) {
+            console.warn('[RadioBrowser Hook] Refresh warning:', e);
+        }
+    }
+
+    window.rbSaveStation = async function (encName, encUrl, encIcon, subfolder, btn) {
+        const stationName = decodeURIComponent(encName || '');
+        const stationUrl = decodeURIComponent(encUrl || '');
+        const stationIcon = decodeURIComponent(encIcon || '');
+        const targetDir = getCurrentWebRadioDir();
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '⏳ Saving...';
+        }
         try {
             const fd = new FormData();
             fd.append('action', 'save_webradio');
-            fd.append('name', decodeURIComponent(encName));
-            fd.append('url', decodeURIComponent(encUrl));
-            fd.append('icon', decodeURIComponent(encIcon));
-            fd.append('subfolder', subfolder);
+            fd.append('name', stationName);
+            fd.append('url', stationUrl);
+            fd.append('icon', stationIcon);
+            fd.append('subfolder', subfolder || 'Web Radio');
+            fd.append('target_dir', targetDir);
             const res = await fetch(RB_API_URL, { method: 'POST', body: fd });
+            if (!res.ok) {
+                throw new Error('HTTP ' + res.status + ' from ' + RB_API_URL);
+            }
             const json = await res.json();
-            if (json.success) {
-                alert('Saved "' + decodeURIComponent(encName) + '" to /srv/http/data/webradio/' + subfolder + ' (Directory/data format)!');
-                // Trigger rAudio UI refresh if function exists
-                if (typeof window.list === 'function') window.list();
-                else if (typeof window.renderLibrary === 'function') window.renderLibrary();
-                const modal = document.getElementById('rb-quick-results-modal');
-                if (modal) modal.style.display = 'none';
+            if (json && json.success) {
+                if (btn) {
+                    btn.textContent = '✓ Added';
+                    btn.style.background = '#059669';
+                    btn.style.borderColor = '#10b981';
+                    btn.style.color = '#fff';
+                }
+                setModalStatus('✓ Added "' + (json.saved || stationName) + '" to ' + (json.dir || targetDir), false);
+                if (typeof window.BANNER === 'function') {
+                    window.BANNER('webradio', 'Radio Browser', 'Added: ' + stationName);
+                } else if (window.notify) {
+                    window.notify('Radio Browser', 'Saved "' + stationName + '" to Web Radio');
+                }
+                refreshRaudioWebRadio(json.dir);
+            } else {
+                const errMsg = (json && (json.error || json.output)) || 'Save failed';
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '✕ Retry';
+                }
+                setModalStatus('✕ ' + errMsg, true);
+                if (typeof window.BANNER === 'function') {
+                    window.BANNER('webradio', 'Radio Browser Error', errMsg);
+                } else {
+                    console.error('[RadioBrowser Hook] Save error:', errMsg);
+                }
             }
         } catch (e) {
-            alert('Failed to save station: ' + e.message);
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '✕ Retry';
+            }
+            setModalStatus('✕ Error saving station: ' + e.message, true);
+            if (typeof window.BANNER === 'function') {
+                window.BANNER('webradio', 'Radio Browser Error', e.message);
+            }
+            console.error('[RadioBrowser Hook] Failed to save station:', e);
         }
     };
 
@@ -1849,48 +2191,48 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
         };
     };
 
-    // Safeguard AJAX requests to library.php: ensure 'mode' is present when library is 'radio' or 'webradio'
-    // Prevents PHP Warning: Undefined variable $MODE in /srv/http/library.php on line 484
-    function patchLibraryRequests() {
-        if (window.jQuery && !window._rbAjaxPatched) {
-            window._rbAjaxPatched = true;
-            window.jQuery.ajaxPrefilter(function (options) {
-                if (options.url && (options.url === 'library.php' || options.url.endsWith('/library.php'))) {
-                    if (typeof options.data === 'string') {
-                        if (options.data.includes('library=radio') && !options.data.includes('mode=')) {
-                            options.data += '&mode=webradio';
-                        }
-                    } else if (typeof options.data === 'object' && options.data) {
-                        if (options.data.library === 'radio' && !options.data.mode) {
-                            options.data.mode = options.data.gmode || 'webradio';
-                        }
-                    }
+    // Ensure Web Radio folder elements (<li class="dir">) NEVER keep data-mode="webradio" / "dabradio"
+    // Upstream rAudio main.js: `l_moderadio = l_mode.endsWith('radio') // radio .dir has no mode`.
+    // When data-mode ends with 'radio' on a .dir item, clicking the folder opens #menu-wrdir instead of entering the folder!
+    function fixRadioDirDataMode() {
+        const dirs = document.querySelectorAll('#lib-list li.dir[data-mode], #search-list li.dir[data-mode]');
+        if (!dirs || !dirs.length) return;
+        dirs.forEach(function (el) {
+            const attrMode = (el.getAttribute('data-mode') || '').trim();
+            if (attrMode && attrMode.endsWith('radio')) {
+                el.setAttribute('data-mode', '');
+            }
+            if (window.jQuery) {
+                const $el = window.jQuery(el);
+                const jqMode = $el.data('mode');
+                if (typeof jqMode === 'string' && jqMode.endsWith('radio')) {
+                    $el.data('mode', '');
                 }
-            });
-        }
-        if (typeof window.LIST === 'function' && !window._rbListPatched) {
-            window._rbListPatched = true;
-            const origList = window.LIST;
-            window.LIST = function (query, callback, json) {
-                if (query && query.library === 'radio' && !query.mode) {
-                    query.mode = query.gmode || 'webradio';
-                }
-                return origList(query, callback, json);
-            };
-        }
+            }
+        });
     }
-    patchLibraryRequests();
-    window.addEventListener('DOMContentLoaded', patchLibraryRequests);
+
+    function onDomOrViewUpdate() {
+        fixRadioDirDataMode();
+        injectSearchBar();
+    }
+
+    if (window.jQuery && !window._rbAjaxCompleteBound) {
+        window._rbAjaxCompleteBound = true;
+        window.jQuery(document).ajaxComplete(function () {
+            fixRadioDirDataMode();
+        });
+    }
 
     // Auto-mount on DOM readiness and observe view mutations
     if (document.readyState === 'loading') {
-        window.addEventListener('DOMContentLoaded', injectSearchBar);
+        window.addEventListener('DOMContentLoaded', onDomOrViewUpdate);
     } else {
-        injectSearchBar();
+        onDomOrViewUpdate();
     }
 
     const observer = new MutationObserver(function () {
-        injectSearchBar();
+        onDomOrViewUpdate();
     });
 
     observer.observe(document.body || document.documentElement, {
@@ -1901,11 +2243,11 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
     });
 
     // Handle history/hash navigation
-    window.addEventListener('hashchange', injectSearchBar);
-    window.addEventListener('popstate', injectSearchBar);
+    window.addEventListener('hashchange', onDomOrViewUpdate);
+    window.addEventListener('popstate', onDomOrViewUpdate);
 
     // Periodic check for rAudio SPA navigation
-    setInterval(injectSearchBar, 800);
+    setInterval(onDomOrViewUpdate, 800);
 })();
 HOOK_EOF
 
@@ -1913,20 +2255,120 @@ chmod 644 "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
 chown http:http "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js" 2>/dev/null || true
 
 # Inject script tag into rAudio WebUI entry points below $htmlbar / htmlEnd bar if present
+# Always emit `?>` on a row before `<script ...>` when inserting inside open PHP (e.g. /srv/http/index.php)
+HOOK_VER="1.0.1.$(date +%s)"
 for file in "/srv/http/index.php" "/srv/http/app/index.php" "/srv/http/index.html" "/srv/http/app/templates/footer.html" "/srv/http/app/templates/head.html" "/srv/http/app/templates/library.html"; do
-    if [[ -f "$file" ]] && ! grep -q "radiobrowser-webradio-hook.js" "$file"; then
-        if grep -q "htmlEnd" "$file"; then
-            sed -i '/htmlEnd/a <script src="/assets/js/radiobrowser-webradio-hook.js?v=1.0.0" defer></script>' "$file" 2>/dev/null || true
-        elif grep -q "buttonSet" "$file"; then
-            sed -i '/buttonSet/a <script src="/assets/js/radiobrowser-webradio-hook.js?v=1.0.0" defer></script>' "$file" 2>/dev/null || true
-        elif grep -q "</body>" "$file"; then
-            sed -i 's|</body>|<script src="/assets/js/radiobrowser-webradio-hook.js?v=1.0.0" defer></script>\n</body>|g' "$file"
-        elif grep -q "</head>" "$file"; then
-            sed -i 's|</head>|<script src="/assets/js/radiobrowser-webradio-hook.js?v=1.0.0" defer></script>\n</head>|g' "$file"
-        else
-            echo '<script src="/assets/js/radiobrowser-webradio-hook.js?v=1.0.0" defer></script>' >> "$file"
+    if [[ -f "$file" ]]; then
+        if grep -q "radiobrowser-webradio-hook.js" "$file"; then
+            awk '
+            { lines[NR] = $0 }
+            END {
+                for (i = 1; i <= NR; i++) {
+                    if (lines[i] ~ /radiobrowser-webradio-hook\.js/) continue;
+                    if (i < NR && lines[i] ~ /^[[:space:]]*\?>[[:space:]]*$/ && lines[i+1] ~ /radiobrowser-webradio-hook\.js/) continue;
+                    print lines[i];
+                }
+            }' "$file" > "${file}.rb.tmp" && cat "${file}.rb.tmp" > "$file" && rm -f "${file}.rb.tmp"
         fi
-        echo "    Hooked into $file (below htmlEnd / buttonSet)"
+
+        [[ ! -f "${file}.rb.bak" ]] && cp -f "$file" "${file}.rb.bak" 2>/dev/null || true
+
+        awk -v ver="$HOOK_VER" '
+        function update_php_state(line,    tmp, open_pos, close_pos) {
+            tmp = line
+            while (1) {
+                open_pos = match(tmp, /<\?(php|=|[[:space:]]|$)/)
+                close_pos = match(tmp, /\?>/)
+                if (!open_pos && !close_pos) break
+                if (open_pos && (!close_pos || open_pos < close_pos)) {
+                    in_php = 1
+                    tmp = substr(tmp, open_pos + 2)
+                } else {
+                    in_php = 0
+                    tmp = substr(tmp, close_pos + 2)
+                }
+            }
+        }
+        {
+            lines[NR] = $0
+        }
+        END {
+            inserted = 0
+            in_php = 0
+            target_idx = 0
+            target_in_php = 0
+            mode = ""
+            for (i = 1; i <= NR; i++) {
+                update_php_state(lines[i])
+                if (!target_idx && lines[i] ~ /htmlEnd/) {
+                    target_idx = i
+                    target_in_php = in_php
+                    mode = "after"
+                }
+            }
+            if (!target_idx) {
+                in_php = 0
+                for (i = 1; i <= NR; i++) {
+                    update_php_state(lines[i])
+                    if (!target_idx && lines[i] ~ /buttonSet/) {
+                        target_idx = i
+                        target_in_php = in_php
+                        mode = "after"
+                    }
+                }
+            }
+            if (!target_idx) {
+                in_php = 0
+                for (i = 1; i <= NR; i++) {
+                    update_php_state(lines[i])
+                    if (!target_idx && lines[i] ~ /<\/body>/) {
+                        target_idx = i
+                        target_in_php = in_php
+                        mode = "before"
+                    }
+                }
+            }
+            if (!target_idx) {
+                in_php = 0
+                for (i = 1; i <= NR; i++) {
+                    update_php_state(lines[i])
+                    if (!target_idx && lines[i] ~ /<\/head>/) {
+                        target_idx = i
+                        target_in_php = in_php
+                        mode = "before"
+                    }
+                }
+            }
+            tag = "<script src=\"/assets/js/radiobrowser-webradio-hook.js?v=" ver "\" defer></script>"
+            for (i = 1; i <= NR; i++) {
+                if (mode == "before" && i == target_idx && !inserted) {
+                    if (target_in_php) print "?>"
+                    print tag
+                    inserted = 1
+                }
+                print lines[i]
+                if (mode == "after" && i == target_idx && !inserted) {
+                    if (target_in_php) print "?>"
+                    print tag
+                    inserted = 1
+                }
+            }
+            if (!inserted) {
+                if (in_php) print "?>"
+                print tag
+            }
+        }' "$file" > "${file}.rb.tmp" && cat "${file}.rb.tmp" > "$file" && rm -f "${file}.rb.tmp"
+
+        chmod 644 "$file" 2>/dev/null || true
+        chown http:http "$file" 2>/dev/null || true
+
+        if [[ "$file" == *.php ]] && command -v php &>/dev/null; then
+            if ! php -l "$file" &>/dev/null; then
+                echo "    [Warning] PHP syntax check failed for $file, restoring backup"
+                [[ -f "${file}.rb.bak" ]] && cp -f "${file}.rb.bak" "$file" 2>/dev/null || true
+            fi
+        fi
+        echo "    Hooked into $file (v=$HOOK_VER)"
     fi
 done
 
@@ -1935,8 +2377,8 @@ echo "==> [5/7] Installing plugin configuration at $DIR_SYSTEM/raudio-radiobrows
 cat <<'CONF_EOF' > "$DIR_SYSTEM/raudio-radiobrowser.conf"
 [general]
 enabled = 1
-version = 1.0.0
-user_agent = rAudio-RadioBrowser-Addon/1.0.0 (ArchLinuxARM; RaspberryPi)
+version = 1.0.1
+user_agent = rAudio-RadioBrowser/1.0 (ArchLinuxARM; RaspberryPi)
 log_level = info
 autostart = 1
 
@@ -1992,7 +2434,15 @@ rm -f /usr/local/bin/uninstall_radiobrowser.sh
 # Remove script injection from entry points
 for file in "/srv/http/index.php" "/srv/http/app/index.php" "/srv/http/index.html" "/srv/http/app/templates/footer.html" "/srv/http/app/templates/head.html" "/srv/http/app/templates/library.html"; do
     if [[ -f "$file" ]]; then
-        sed -i '/radiobrowser-webradio-hook.js/d' "$file" 2>/dev/null || true
+        awk '
+        { lines[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (lines[i] ~ /radiobrowser-webradio-hook\.js/) continue;
+                if (i < NR && lines[i] ~ /^[[:space:]]*\?>[[:space:]]*$/ && lines[i+1] ~ /radiobrowser-webradio-hook\.js/) continue;
+                print lines[i];
+            }
+        }' "$file" > "${file}.rb.tmp" && cat "${file}.rb.tmp" > "$file" && rm -f "${file}.rb.tmp"
     fi
 done
 
@@ -2006,7 +2456,13 @@ chmod 755 "$UNINSTALL_BIN"
 # Sync with rAudio Redis & MPD
 command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
 command -v redis-cli &>/dev/null && redis-cli publish notify '{"title":"Radio Browser","text":"Web Radio updated with Search bar & Directory/data format"}' &>/dev/null || true
-[[ -x "/srv/http/bash/cmd.sh" ]] && /srv/http/bash/cmd.sh webradiocount &>/dev/null || true
+if [[ -f "/srv/http/bash/common.sh" && -f "/srv/http/bash/cmd-function.sh" ]]; then
+    (
+        . /srv/http/bash/common.sh
+        . /srv/http/bash/cmd-function.sh
+        webradioCount
+    ) &>/dev/null || true
+fi
 command -v mpc &>/dev/null && mpc update Webradio &>/dev/null || true
 
 echo "========================================================================"
