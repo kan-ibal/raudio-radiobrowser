@@ -10,7 +10,7 @@
     const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
     const RB_PORTAL_URL = BASE_PREFIX + '/radiobrowser/';
     const RB_API_URL = BASE_PREFIX + '/app/radiobrowser.php';
-    const RB_CSS_URL = BASE_PREFIX + '/assets/css/radiobrowser.css?v=1.0.1';
+    const RB_CSS_URL = BASE_PREFIX + '/assets/css/radiobrowser.css?v=1.0.2';
     const THEME_KEY = 'rb_ui_theme';
 
     function getActiveTheme() {

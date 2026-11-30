@@ -905,7 +905,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
             var link = document.createElement('link');
             link.id = 'rb-stylesheet';
             link.rel = 'stylesheet';
-            link.href = prefix + '/assets/css/radiobrowser.css?v=1.0.1';
+            link.href = prefix + '/assets/css/radiobrowser.css?v=1.0.2';
             document.head.appendChild(link);
             try {
                 var saved = localStorage.getItem('rb_ui_theme');
@@ -1319,7 +1319,7 @@ cat <<'PORTAL_PHP_EOF' > "$DIR_RADIOBROWSER_WEB/index.php"
  * Resolves directory requests to /radiobrowser/ and /radiobrowser/?q=...
  * Target: /srv/http/radiobrowser/index.php
  * Repository: https://github.com/kan-ibal/raudio-radiobrowser
- * Version: 1.0.1
+ * Version: 1.0.2
  */
 
 header('Content-Type: text/html; charset=utf-8');
@@ -2428,7 +2428,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
     const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
     const RB_PORTAL_URL = BASE_PREFIX + '/radiobrowser/';
     const RB_API_URL = BASE_PREFIX + '/app/radiobrowser.php';
-    const RB_CSS_URL = BASE_PREFIX + '/assets/css/radiobrowser.css?v=1.0.1';
+    const RB_CSS_URL = BASE_PREFIX + '/assets/css/radiobrowser.css?v=1.0.2';
     const THEME_KEY = 'rb_ui_theme';
 
     function getActiveTheme() {
@@ -3078,7 +3078,7 @@ chown http:http "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js" 2>/dev/null || tr
 
 # Inject script tag into rAudio WebUI entry points below $htmlbar / htmlEnd bar if present
 # Always emit `?>` on a row before `<script ...>` when inserting inside open PHP (e.g. /srv/http/index.php)
-HOOK_VER="1.0.1.$(date +%s)"
+HOOK_VER="1.0.2.$(date +%s)"
 for file in "/srv/http/index.php" "/srv/http/app/index.php" "/srv/http/index.html" "/srv/http/app/templates/footer.html" "/srv/http/app/templates/head.html" "/srv/http/app/templates/library.html"; do
     if [[ -f "$file" ]]; then
         if grep -q "radiobrowser-webradio-hook.js" "$file"; then
@@ -3199,7 +3199,7 @@ echo "==> [5/7] Installing plugin configuration at $DIR_SYSTEM/raudio-radiobrows
 cat <<'CONF_EOF' > "$DIR_SYSTEM/raudio-radiobrowser.conf"
 [general]
 enabled = 1
-version = 1.0.1
+version = 1.0.2
 user_agent = rAudio-RadioBrowser/1.0 (ArchLinuxARM; RaspberryPi)
 log_level = info
 autostart = 1
