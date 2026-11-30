@@ -18,6 +18,7 @@ DIR_RADIOBROWSER_WEB="/srv/http/radiobrowser"
 DIR_ADDONS="$DIR_DATA/addons"
 DIR_SYSTEM="$DIR_DATA/system"
 DIR_ASSETS_JS="/srv/http/assets/js"
+DIR_ASSETS_CSS="/srv/http/assets/css"
 UNINSTALL_BIN="/usr/local/bin/uninstall_radiobrowser.sh"
 
 echo "==> [rAudio Addon] Starting Radio Browser Plugin Installation..."
@@ -25,7 +26,7 @@ echo "==> Target Architecture: Arch Linux ARM / Raspberry Pi"
 
 echo "==> [1/7] Initializing /srv/http/data/webradio"
 mkdir -p "$DIR_APP" "$DIR_BASH" "$DIR_WEBRADIO" "$DIR_RB_ROOT" \
-         "$DIR_RADIOBROWSER_WEB" "$DIR_DATA/radiobrowser" "$DIR_ADDONS" "$DIR_SYSTEM" "$DIR_ASSETS_JS"
+         "$DIR_RADIOBROWSER_WEB" "$DIR_DATA/radiobrowser" "$DIR_ADDONS" "$DIR_SYSTEM" "$DIR_ASSETS_JS" "$DIR_ASSETS_CSS"
 chmod 775 "$DIR_WEBRADIO" "$DIR_RB_ROOT" 2>/dev/null || true
 chown http:http "$DIR_WEBRADIO" "$DIR_RB_ROOT" 2>/dev/null || true
 
@@ -476,8 +477,42 @@ cmd_fix_library_php() {
         echo "==> $target already patched or no match needed."
     fi
 
-    # Also ensure the standalone web portal directory index is properly populated
+    # Also ensure the standalone web portal directory index and shortcut.js search guard are configured
     cmd_fix_web_portal
+    cmd_fix_shortcut_js
+}
+
+# 6b. Disable Backspace / global library shortcuts in /srv/http/assets/js/shortcut.js when focus is in Radio Browser search fields
+cmd_fix_shortcut_js() {
+    local target="/srv/http/assets/js/shortcut.js"
+    if [[ ! -f "$target" ]]; then
+        echo "==> Note: $target not present on host (simulation or remote container environment)."
+        return 0
+    fi
+
+    [[ ! -f "${target}.rb.bak" ]] && cp -f "$target" "${target}.rb.bak" 2>/dev/null || true
+
+    local has_guard
+    has_guard=$(grep -c "#radiobrowser-search-bar" "$target" 2>/dev/null || true)
+
+    awk -v has_guard="$has_guard" '
+    {
+        if ($0 ~ /if[[:space:]]*\([[:space:]]*V\.playback[[:space:]]*\|\|[[:space:]]*\$search\.length[[:space:]]*\)[[:space:]]*return/) {
+            print "\t\tif ( V.playback || $search.length || $( e.target ).closest( \x27#radiobrowser-search-bar, #rb-quick-results-modal, input, textarea\x27 ).length ) return"
+            changed = 1
+            next
+        }
+        print $0
+        if (has_guard == 0 && !guard_added && $0 ~ /if[[:space:]]*\([[:space:]]*V\.local[[:space:]]*\|\|[[:space:]]*I\.active[[:space:]]*\|\|[[:space:]]*V\.color[[:space:]]*\)[[:space:]]*return/) {
+            print "\tif ( $( e.target ).closest( \x27#radiobrowser-search-bar, #rb-quick-results-modal\x27 ).length ) return"
+            guard_added = 1
+            changed = 1
+        }
+    }' "$target" > "${target}.rb.tmp" && cat "${target}.rb.tmp" > "$target" && rm -f "${target}.rb.tmp"
+
+    chmod 644 "$target" 2>/dev/null || true
+    chown http:http "$target" 2>/dev/null || true
+    echo "==> Ensured $target preserves Backspace & typing inside Radio Browser search fields."
 }
 
 # 7. Ensure standalone portal directory index exists (solves Nginx 403 directory index forbidden)
@@ -526,6 +561,17 @@ PORTAL_PHP
     chmod 755 "$web_dir" 2>/dev/null || true
     chmod 644 "$web_dir"/* 2>/dev/null || true
     chown -R http:http "$web_dir" 2>/dev/null || true
+
+    mkdir -p /srv/http/assets/css
+    if [[ ! -s "/srv/http/assets/css/radiobrowser.css" ]]; then
+        if [[ -f "/addon/radiobrowser.css" ]]; then
+            cp -f "/addon/radiobrowser.css" "/srv/http/assets/css/radiobrowser.css" 2>/dev/null || true
+        elif [[ -f "$(dirname "$0")/../addon/radiobrowser.css" ]]; then
+            cp -f "$(dirname "$0")/../addon/radiobrowser.css" "/srv/http/assets/css/radiobrowser.css" 2>/dev/null || true
+        fi
+        chmod 644 /srv/http/assets/css/radiobrowser.css 2>/dev/null || true
+        chown http:http /srv/http/assets/css/radiobrowser.css 2>/dev/null || true
+    fi
     echo "==> Ensured $web_dir has index.php & index.html with http:http permissions."
 }
 
@@ -571,13 +617,14 @@ case "$1" in
     convert)      cmd_move_images ;;
     fix-php)      cmd_fix_library_php ;;
     fix-web)      cmd_fix_web_portal ;;
+    fix-shortcut) cmd_fix_shortcut_js ;;
     metadata)     cmd_metadata "$2" ;;
     presets)      cmd_presets ;;
     *)
         echo "rAudio Radio Browser Bash Engine"
         echo "Usage: $0 search [name] [tag/genre] [countrycode] [codec] [bitrate] [limit]"
         echo "       $0 search --name '...' --genre '...' --country '...'"
-        echo "       $0 {play|save|move-images|convert|fix-php|fix-web|metadata|presets} [args...]"
+        echo "       $0 {play|save|move-images|convert|fix-php|fix-web|fix-shortcut|metadata|presets} [args...]"
         exit 1
         ;;
 esac
@@ -586,8 +633,9 @@ ENGINE_EOF
 chmod 755 "$DIR_BASH/radiobrowser.sh"
 chown http:http "$DIR_BASH/radiobrowser.sh" 2>/dev/null || true
 
-# patch undefined $MODE in library.php
+# patch undefined $MODE in library.php and guard shortcut.js Backspace in addon inputs
 bash "$DIR_BASH/radiobrowser.sh" fix-php 2>/dev/null || true
+bash "$DIR_BASH/radiobrowser.sh" fix-shortcut 2>/dev/null || true
 
 # 3. Deploy Web API and Standalone Portal
 echo "==> [3/7] Installing Web API & standalone UI at $DIR_APP/radiobrowser.php..."
@@ -851,241 +899,48 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>rAudio Radio Browser · Hi-Fi Station Manager</title>
-    <style>
-        :root {
-            --bg: #0c0a09;
-            --surface: #1c1917;
-            --surface-hover: #292524;
-            --border: #44403c;
-            --primary: #f59e0b;
-            --primary-hover: #d97706;
-            --text: #f5f5f4;
-            --text-muted: #a8a29e;
-            --success: #10b981;
-            --accent: #06b6d4;
-        }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.5;
-            padding: 16px;
-        }
-        .container { max-width: 1000px; margin: 0 auto; }
-        header {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            padding-bottom: 16px;
-            border-bottom: 1px solid var(--border);
-            margin-bottom: 20px;
-        }
-        .header-title h1 { font-size: 1.4rem; font-weight: 700; color: #fff; }
-        .header-title p { font-size: 0.85rem; color: var(--text-muted); }
-        .nav-btn {
-            background: var(--surface);
-            color: var(--text);
-            border: 1px solid var(--border);
-            padding: 8px 14px;
-            border-radius: 8px;
-            font-size: 0.85rem;
-            cursor: pointer;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .nav-btn:hover { background: var(--surface-hover); }
-        .hero-banner {
-            background: linear-gradient(135deg, rgba(245,158,11,0.12), rgba(6,182,212,0.06));
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 20px;
-            font-size: 0.85rem;
-        }
-        .hero-banner strong { color: var(--primary); }
-        .search-panel {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 24px;
-        }
-        .search-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-bottom: 12px;
-        }
-        .search-input {
-            flex: 2;
-            min-width: 200px;
-            background: var(--bg);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 10px 14px;
-            color: #fff;
-            font-size: 0.9rem;
-        }
-        .search-select {
-            flex: 1;
-            min-width: 140px;
-            background: var(--bg);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 10px 14px;
-            color: #fff;
-            font-size: 0.9rem;
-        }
-        .btn-primary {
-            background: var(--primary);
-            color: #000;
-            border: none;
-            padding: 10px 18px;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 0.9rem;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .btn-primary:hover { background: var(--primary-hover); }
-        .curated-tags {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin-top: 10px;
-        }
-        .curated-btn {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid var(--border);
-            border-radius: 20px;
-            padding: 4px 12px;
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            cursor: pointer;
-        }
-        .curated-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
-        .station-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 16px;
-        }
-        .station-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            transition: transform 0.15s, border-color 0.15s;
-        }
-        .station-card:hover {
-            border-color: var(--primary);
-            transform: translateY(-2px);
-        }
-        .station-header {
-            display: flex;
-            gap: 12px;
-            align-items: center;
-        }
-        .station-icon {
-            width: 44px;
-            height: 44px;
-            border-radius: 8px;
-            background: #262626;
-            object-fit: cover;
-            flex-shrink: 0;
-        }
-        .station-title {
-            font-weight: 600;
-            font-size: 0.95rem;
-            color: #fff;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .station-tags {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .badges {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-            margin-top: 2px;
-        }
-        .badge {
-            background: rgba(255,255,255,0.06);
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 0.7rem;
-            font-family: monospace;
-        }
-        .badge-lossless {
-            background: rgba(16, 185, 129, 0.2);
-            color: #34d399;
-            font-weight: 600;
-        }
-        .actions {
-            display: flex;
-            gap: 8px;
-            margin-top: auto;
-            padding-top: 8px;
-            border-top: 1px solid rgba(255,255,255,0.05);
-        }
-        .btn-action {
-            flex: 1;
-            background: var(--surface-hover);
-            border: 1px solid var(--border);
-            color: #fff;
-            padding: 8px 10px;
-            border-radius: 6px;
-            font-size: 0.75rem;
-            font-weight: 500;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-        }
-        .btn-action:hover { background: rgba(255,255,255,0.15); }
-        .btn-play { background: #059669; border-color: #059669; }
-        .btn-play:hover { background: #10b981; }
-        .toast {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            background: #18181b;
-            border: 1px solid var(--primary);
-            padding: 12px 18px;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 0.85rem;
-            display: none;
-            z-index: 1000;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-        }
-    </style>
+    <script>
+        (function () {
+            var prefix = window.location.pathname.indexOf('/raudio/') === 0 ? '/raudio' : '';
+            var link = document.createElement('link');
+            link.id = 'rb-stylesheet';
+            link.rel = 'stylesheet';
+            link.href = prefix + '/assets/css/radiobrowser.css?v=1.0.1';
+            document.head.appendChild(link);
+            try {
+                var saved = localStorage.getItem('rb_ui_theme');
+                if (saved === 'raudio' || saved === 'amber') {
+                    document.documentElement.setAttribute('data-rb-theme', saved);
+                }
+            } catch (e) {}
+        })();
+    </script>
 </head>
-<body>
+<body class="rb-portal">
     <div class="container">
         <header>
             <div class="header-title">
                 <h1>Radio-Browser.info · rAudio</h1>
                 <p>Search over 50,000 community stations and add directly to rAudio Web Radio</p>
             </div>
-            <div style="display: flex; gap: 8px;">
-                <a href="/" class="nav-btn">
+            <div class="rb-header-actions">
+                <div class="rb-style-picker" id="rbStylePicker">
+                    <button type="button" id="rbStyleBtn" class="nav-btn" aria-haspopup="true" aria-expanded="false" title="Select Portal & Search Bar Style">
+                        <span id="rbStyleLabel">🎨 Style: Classic Amber</span>
+                        <span>▾</span>
+                    </button>
+                    <div id="rbStyleMenu" class="rb-style-menu" role="menu">
+                        <button type="button" class="rb-style-option" data-theme="amber" role="menuitem">
+                            <span><span class="rb-style-swatch rb-style-swatch-amber"></span>Classic Amber</span>
+                            <span class="rb-style-check" data-check="amber">✓</span>
+                        </button>
+                        <button type="button" class="rb-style-option" data-theme="raudio" role="menuitem">
+                            <span><span class="rb-style-swatch rb-style-swatch-raudio"></span>rAudio Native</span>
+                            <span class="rb-style-check" data-check="raudio"></span>
+                        </button>
+                    </div>
+                </div>
+                <a id="rbBackBtn" href="/" class="nav-btn">
                     ← Back to rAudio Player
                 </a>
             </div>
@@ -1093,7 +948,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
 
         <div class="hero-banner">
             <div><strong>rAudio Web Radio Integration Active (Format: /srv/http/data/webradio/&lt;Directory&gt;/data)</strong></div>
-            <div style="margin-top: 4px; color: var(--text-muted);">
+            <div class="hero-banner-sub">
                 In rAudio WebUI, open: <strong>Library &rarr; Web Radio &rarr; Radio Browser</strong>.
                 Use the new search field right inside Web Radio, or click "Add to Web Radio" below.
                 Each station is saved as <code>&lt;Station Directory&gt;/data</code> containing the direct stream hyperlink and cover art!
@@ -1102,9 +957,9 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
 
         <div class="search-panel">
             <div class="search-row">
-                <input type="text" id="searchInput" class="search-input" placeholder="Station name..." value="Paradise" style="flex: 2;">
-                <input type="text" id="tagInput" class="search-input" placeholder="Tag / Genre (e.g. jazz, ambient)..." style="flex: 1.5;">
-                <input type="text" id="countryInput" class="search-input" placeholder="Country (US, PL, DE)..." maxlength="2" style="flex: 1; max-width: 140px; text-transform: uppercase;">
+                <input type="text" id="searchInput" class="search-input" placeholder="Station name..." value="Paradise">
+                <input type="text" id="tagInput" class="search-input search-input-tag" placeholder="Tag / Genre (e.g. jazz, ambient)...">
+                <input type="text" id="countryInput" class="search-input search-input-country" placeholder="Country (US, PL, DE)..." maxlength="2">
                 <select id="codecSelect" class="search-select">
                     <option value="">All Codecs</option>
                     <option value="FLAC">FLAC (Lossless)</option>
@@ -1118,24 +973,24 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
                     <option value="192">192 kbps</option>
                     <option value="128">128 kbps</option>
                 </select>
-                <button class="btn-primary" onclick="doSearch()">
+                <button type="button" class="btn-primary" onclick="doSearch()">
                     🔍 Search
                 </button>
             </div>
             <div class="curated-tags">
-                <span style="font-size: 0.75rem; color: var(--text-muted); align-self: center;">Quick filters:</span>
-                <button class="curated-btn" onclick="quickFilter('', 'flac', '', 'FLAC', 0)">FLAC Lossless</button>
-                <button class="curated-btn" onclick="quickFilter('Linn', 'classical', 'GB', 'MP3', 320)">Linn Classical (GB)</button>
-                <button class="curated-btn" onclick="quickFilter('SomaFM', 'ambient', 'US', '', 256)">SomaFM Ambient (US)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'jazz', 'PL', '', 192)">Polish Jazz (PL)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'jazz', 'US', '', 192)">US Jazz (US)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'classical', 'DE', '', 192)">German Classical (DE)</button>
-                <button class="curated-btn" onclick="seedPresets()">Reload Curated Presets</button>
+                <span class="curated-label">Quick filters:</span>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'flac', '', 'FLAC', 0)">FLAC Lossless</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('Linn', 'classical', 'GB', 'MP3', 320)">Linn Classical (GB)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('SomaFM', 'ambient', 'US', '', 256)">SomaFM Ambient (US)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'jazz', 'PL', '', 192)">Polish Jazz (PL)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'jazz', 'US', '', 192)">US Jazz (US)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'classical', 'DE', '', 192)">German Classical (DE)</button>
+                <button type="button" class="curated-btn" onclick="seedPresets()">Reload Curated Presets</button>
             </div>
         </div>
 
         <div id="resultsGrid" class="station-grid">
-            <div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">
+            <div class="grid-message">
                 Loading stations...
             </div>
         </div>
@@ -1146,7 +1001,85 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
     <script>
         const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
         const API_PATH = BASE_PREFIX + '/app/radiobrowser.php';
+        const THEME_KEY = 'rb_ui_theme';
+        const THEME_NAMES = {
+            amber: 'Classic Amber',
+            raudio: 'rAudio Native'
+        };
         let currentStations = [];
+
+        function getActiveTheme() {
+            try {
+                const stored = localStorage.getItem(THEME_KEY);
+                if (stored === 'raudio' || stored === 'amber') return stored;
+            } catch (e) {}
+            return 'amber';
+        }
+
+        function applyPortalTheme(theme) {
+            const normalized = theme === 'raudio' ? 'raudio' : 'amber';
+            document.documentElement.setAttribute('data-rb-theme', normalized);
+            document.body.setAttribute('data-rb-theme', normalized);
+            try {
+                localStorage.setItem(THEME_KEY, normalized);
+            } catch (e) {}
+
+            const labelEl = document.getElementById('rbStyleLabel');
+            if (labelEl) {
+                labelEl.textContent = '🎨 Style: ' + THEME_NAMES[normalized];
+            }
+            document.querySelectorAll('.rb-style-option').forEach((opt) => {
+                const isCurrent = opt.getAttribute('data-theme') === normalized;
+                opt.classList.toggle('active', isCurrent);
+                const check = opt.querySelector('.rb-style-check');
+                if (check) check.textContent = isCurrent ? '✓' : '';
+            });
+        }
+
+        function setupStyleSelector() {
+            const btn = document.getElementById('rbStyleBtn');
+            const menu = document.getElementById('rbStyleMenu');
+            const picker = document.getElementById('rbStylePicker');
+            const backBtn = document.getElementById('rbBackBtn');
+
+            if (backBtn && BASE_PREFIX) {
+                backBtn.setAttribute('href', BASE_PREFIX + '/');
+            }
+
+            applyPortalTheme(getActiveTheme());
+
+            if (!btn || !menu || !picker) return;
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const isOpen = menu.classList.toggle('open');
+                btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            });
+
+            menu.querySelectorAll('.rb-style-option').forEach((opt) => {
+                opt.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const theme = opt.getAttribute('data-theme') || 'amber';
+                    applyPortalTheme(theme);
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                    showToast('Style switched to ' + THEME_NAMES[theme]);
+                });
+            });
+
+            document.addEventListener('click', (e) => {
+                if (!picker.contains(e.target)) {
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                }
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && menu.classList.contains('open')) {
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
 
         function escapeHtml(str) {
             return String(str || '')
@@ -1171,7 +1104,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
             const codec = document.getElementById('codecSelect').value;
             const bitrate = document.getElementById('bitrateSelect').value;
             const grid = document.getElementById('resultsGrid');
-            grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">Searching radio-browser mirrors...</div>';
+            grid.innerHTML = '<div class="grid-message">Searching radio-browser mirrors...</div>';
 
             try {
                 const params = new URLSearchParams({
@@ -1191,7 +1124,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
                 const stations = await res.json();
                 renderStations(stations);
             } catch (e) {
-                grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: #ef4444; padding: 40px;">Failed to query stations. Check network connection.</div>';
+                grid.innerHTML = '<div class="grid-message grid-message-error">Failed to query stations. Check network connection.</div>';
             }
         }
 
@@ -1213,7 +1146,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
             const grid = document.getElementById('resultsGrid');
             if (!stations || stations.length === 0) {
                 currentStations = [];
-                grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No stations found. Try broadening your query.</div>';
+                grid.innerHTML = '<div class="grid-message">No stations found. Try broadening your query.</div>';
                 return;
             }
 
@@ -1229,7 +1162,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
                     <div class="station-card">
                         <div class="station-header">
                             <img src="${escapeHtml(icon)}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
-                            <div style="flex: 1; min-width: 0;">
+                            <div class="station-card-meta">
                                 <div class="station-title" title="${safeName}">${safeName}</div>
                                 <div class="station-tags">${safeTags}</div>
                                 <div class="badges">
@@ -1319,8 +1252,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
                 if (json && json.success) {
                     if (btn) {
                         btn.textContent = '✓ Added to Web Radio';
-                        btn.style.background = '#059669';
-                        btn.style.borderColor = '#10b981';
+                        btn.classList.add('is-saved');
                     }
                     showToast('Saved to rAudio: Radio Browser/' + subfolder + '/' + (json.saved || name));
                 } else {
@@ -1344,7 +1276,7 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
             showToast('Seeding curated audiophile presets in Directory/data format...');
             try {
                 const res = await fetch(API_PATH + '?action=presets');
-                const json = await res.json();
+                await res.json();
                 showToast('Curated presets reloaded into rAudio Web Radio!');
             } catch (e) {
                 showToast('Error running presets command');
@@ -1362,6 +1294,8 @@ cat <<'WEBUI_EOF' > "$DIR_RADIOBROWSER_WEB/index.html"
 
         // Initial search on load, respecting query params "?q=...", "?tag=...", "?genre=...", "?country=..."
         window.addEventListener('DOMContentLoaded', () => {
+            setupStyleSelector();
+
             const params = new URLSearchParams(window.location.search);
             const query = params.get('q') || params.get('name');
             const tag = params.get('tag') || params.get('genre');
@@ -1425,6 +1359,1060 @@ chmod 755 "$DIR_RADIOBROWSER_WEB"
 chmod 644 "$DIR_RADIOBROWSER_WEB/index.html" "$DIR_RADIOBROWSER_WEB/index.php" 2>/dev/null || true
 chown -R http:http "$DIR_RADIOBROWSER_WEB" 2>/dev/null || true
 
+echo "==> Installing shared Radio Browser stylesheet at $DIR_ASSETS_CSS/radiobrowser.css..."
+cat <<'CSS_EOF' > "$DIR_ASSETS_CSS/radiobrowser.css"
+/* ============================================================================
+ * rAudio Radio Browser - Shared Stylesheet (Search Bar, Modal & Portal)
+ * Target Path on rAudio: /srv/http/assets/css/radiobrowser.css
+ * Themes:
+ *   - default / [data-rb-theme="amber"]  : Classic Amber & Warm Stone
+ *   - [data-rb-theme="raudio"]           : Current rAudio Native (Cyan-Blue / Carbon)
+ * ============================================================================ */
+
+/* ============================================================================
+ * 1. WEBRADIO SEARCH BAR HOOK (#radiobrowser-search-bar)
+ * ============================================================================ */
+#radiobrowser-search-bar {
+    --rb-bar-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(28, 25, 23, 0.95) 100%);
+    --rb-bar-border: rgba(245, 158, 11, 0.4);
+    --rb-bar-radius: 14px;
+    --rb-bar-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --rb-badge-bg: #f59e0b;
+    --rb-badge-fg: #000;
+    --rb-input-bg: #171513;
+    --rb-input-border: #44403c;
+    --rb-input-fg: #f5f5f4;
+    --rb-input-placeholder: #78716c;
+    --rb-accent: #f59e0b;
+    --rb-accent-hover: #d97706;
+    --rb-accent-fg: #0c0a09;
+    --rb-btn-bg: #292524;
+    --rb-btn-fg: #f5f5f4;
+    --rb-btn-border: #44403c;
+    --rb-btn-hover-bg: #44403c;
+    --rb-pill-bg: #262320;
+    --rb-pill-border: #3c3732;
+    --rb-pill-fg: #d6d3d1;
+    --rb-muted: #a8a29e;
+    --rb-btn-radius: 8px;
+    --rb-pill-radius: 12px;
+    --rb-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 16px;
+    margin: 10px 14px 14px 14px;
+    background: var(--rb-bar-bg);
+    border: 1px solid var(--rb-bar-border);
+    border-radius: var(--rb-bar-radius);
+    box-shadow: var(--rb-bar-shadow);
+    z-index: 99;
+    position: relative;
+    clear: both;
+    font-family: var(--rb-font);
+    color: var(--rb-input-fg);
+}
+
+#radiobrowser-search-bar.fixed-bar-dock {
+    position: fixed;
+    bottom: 46px;
+    left: 12px;
+    right: 12px;
+    max-width: 960px;
+    margin: 0 auto;
+    z-index: 1000;
+}
+
+.rb-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.rb-search-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 260px;
+}
+
+.rb-badge {
+    background: var(--rb-badge-bg);
+    color: var(--rb-badge-fg);
+    font-size: 10px;
+    font-weight: 800;
+    padding: 3px 7px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.rb-input-wrap {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    background: var(--rb-input-bg);
+    border: 1px solid var(--rb-input-border);
+    border-radius: var(--rb-btn-radius);
+    padding: 0 10px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.rb-input-wrap:focus-within {
+    border-color: var(--rb-accent);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+}
+
+.rb-input-wrap-name { flex: 2; min-width: 180px; }
+.rb-input-wrap-tag { flex: 1.2; min-width: 120px; }
+.rb-input-wrap-country { flex: 0 0 75px; width: 75px; min-width: 65px; }
+
+.rb-search-icon {
+    color: var(--rb-accent);
+    font-size: 14px;
+    margin-right: 4px;
+}
+
+.rb-input-field {
+    flex: 1;
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 9px 6px;
+    color: var(--rb-input-fg);
+    font-size: 13px;
+    outline: none;
+    font-family: inherit;
+}
+
+.rb-input-field-upper {
+    text-transform: uppercase;
+}
+
+.rb-input-field::placeholder {
+    color: var(--rb-input-placeholder);
+}
+
+.rb-btn {
+    padding: 8px 14px;
+    border-radius: var(--rb-btn-radius);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    border: none;
+    transition: all 0.2s;
+    white-space: nowrap;
+    font-family: inherit;
+}
+
+.rb-btn-search {
+    background: var(--rb-accent);
+    color: var(--rb-accent-fg);
+}
+
+.rb-btn-search:hover {
+    background: var(--rb-accent-hover);
+    color: var(--rb-accent-fg);
+}
+
+.rb-btn-portal {
+    background: var(--rb-btn-bg);
+    color: var(--rb-btn-fg);
+    border: 1px solid var(--rb-btn-border);
+}
+
+.rb-btn-portal:hover {
+    background: var(--rb-btn-hover-bg);
+    color: #fff;
+    border-color: var(--rb-accent);
+}
+
+.rb-tags-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(245, 158, 11, 0.22);
+}
+
+.rb-tag-label {
+    font-size: 11px;
+    color: var(--rb-muted);
+    font-weight: 500;
+    margin-right: 2px;
+}
+
+.rb-tag-pill {
+    background: var(--rb-pill-bg);
+    border: 1px solid var(--rb-pill-border);
+    color: var(--rb-pill-fg);
+    padding: 3px 8px;
+    border-radius: var(--rb-pill-radius);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.rb-tag-pill:hover {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: var(--rb-accent);
+    color: var(--rb-accent);
+}
+
+/* ============================================================================
+ * 2. QUICK RESULTS MODAL (#rb-quick-results-modal)
+ * ============================================================================ */
+#rb-quick-results-modal {
+    --rb-modal-bg: #171513;
+    --rb-modal-header-bg: #1f1b18;
+    --rb-modal-border: #44403c;
+    --rb-modal-sep: #292524;
+    --rb-modal-row-bg: #23201d;
+    --rb-modal-row-border: #38332e;
+    --rb-modal-radius: 16px;
+    --rb-row-radius: 10px;
+    --rb-accent: #f59e0b;
+    --rb-muted: #a8a29e;
+    --rb-play-bg: #059669;
+    --rb-play-hover: #10b981;
+    --rb-save-bg: #d97706;
+    --rb-save-hover: #f59e0b;
+
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(6px);
+    z-index: 99999;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.rb-modal-content {
+    background: var(--rb-modal-bg);
+    border: 1px solid var(--rb-modal-border);
+    border-radius: var(--rb-modal-radius);
+    width: 100%;
+    max-width: 760px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.75);
+}
+
+.rb-modal-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--rb-modal-sep);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--rb-modal-header-bg);
+}
+
+.rb-modal-title {
+    font-weight: 700;
+    color: #fff;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.rb-modal-title-icon {
+    color: var(--rb-accent);
+}
+
+.rb-modal-close {
+    background: none;
+    border: none;
+    color: var(--rb-muted);
+    font-size: 20px;
+    cursor: pointer;
+    padding: 4px 8px;
+    line-height: 1;
+}
+
+.rb-modal-close:hover {
+    color: #fff;
+}
+
+.rb-modal-status {
+    display: none;
+    padding: 8px 18px;
+    font-size: 12px;
+    font-weight: 500;
+    border-bottom: 1px solid var(--rb-modal-sep);
+}
+
+.rb-modal-status.is-success {
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+}
+
+.rb-modal-status.is-error {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+}
+
+.rb-modal-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.rb-modal-message {
+    text-align: center;
+    color: var(--rb-muted);
+    padding: 30px;
+    font-size: 13px;
+}
+
+.rb-modal-message-error {
+    color: #ef4444;
+}
+
+.rb-station-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--rb-modal-row-bg);
+    border: 1px solid var(--rb-modal-row-border);
+    padding: 10px 14px;
+    border-radius: var(--rb-row-radius);
+    gap: 12px;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.rb-station-row:hover {
+    border-color: var(--rb-accent);
+}
+
+.rb-station-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+}
+
+.rb-station-thumb {
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    object-fit: cover;
+    background: #1c1917;
+    flex-shrink: 0;
+}
+
+.rb-station-meta {
+    min-width: 0;
+    flex: 1;
+}
+
+.rb-station-name {
+    font-weight: 600;
+    color: #fff;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-station-sub {
+    font-size: 11px;
+    color: var(--rb-muted);
+    margin-top: 2px;
+}
+
+.rb-codec-tag {
+    color: var(--rb-accent);
+    font-weight: 600;
+}
+
+.rb-codec-tag.is-flac {
+    color: #10b981;
+}
+
+.rb-actions-group {
+    display: flex;
+    gap: 6px;
+}
+
+.rb-btn-mini {
+    padding: 6px 12px;
+    font-size: 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: none;
+    font-weight: 600;
+    transition: opacity 0.2s, background 0.15s;
+}
+
+.rb-btn-mini-play { background: var(--rb-play-bg); color: #fff; }
+.rb-btn-mini-play:hover { background: var(--rb-play-hover); }
+.rb-btn-mini-save { background: var(--rb-save-bg); color: #fff; }
+.rb-btn-mini-save:hover { background: var(--rb-save-hover); }
+.rb-btn-mini-save.is-added {
+    background: #059669;
+    color: #fff;
+}
+
+/* ============================================================================
+ * 3. RADIO BROWSER PORTAL (body.rb-portal)
+ * ============================================================================ */
+body.rb-portal {
+    --bg: #0c0a09;
+    --surface: #1c1917;
+    --surface-hover: #292524;
+    --border: #44403c;
+    --primary: #f59e0b;
+    --primary-hover: #d97706;
+    --primary-fg: #000000;
+    --text: #f5f5f4;
+    --text-muted: #a8a29e;
+    --success: #10b981;
+    --accent: #06b6d4;
+    --hero-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(6, 182, 212, 0.06));
+    --radius-card: 12px;
+    --radius-ctrl: 8px;
+    --btn-shadow: none;
+    --btn-gloss: none;
+    --portal-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+    font-family: var(--portal-font);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    padding: 16px;
+    margin: 0;
+    min-height: 100vh;
+}
+
+body.rb-portal * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+.rb-portal .container {
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+.rb-portal header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 20px;
+}
+
+.rb-portal .header-title h1 {
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: #fff;
+}
+
+.rb-portal .header-title p {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.rb-portal .rb-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.rb-portal .rb-style-picker {
+    position: relative;
+}
+
+.rb-portal .nav-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: var(--radius-ctrl);
+    font-size: 0.85rem;
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--btn-shadow);
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.rb-portal .nav-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--primary);
+}
+
+.rb-portal .rb-style-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 220px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.7);
+    padding: 6px;
+    z-index: 200;
+}
+
+.rb-portal .rb-style-menu.open {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.rb-portal .rb-style-option {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: calc(var(--radius-ctrl) - 2px);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.rb-portal .rb-style-option:hover {
+    background: var(--surface-hover);
+}
+
+.rb-portal .rb-style-option.active {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 600;
+}
+
+.rb-portal .rb-style-swatch {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: -1px;
+}
+
+.rb-portal .rb-style-swatch-amber {
+    background: #f59e0b;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.45);
+}
+
+.rb-portal .rb-style-swatch-raudio {
+    background: #0077b3;
+    box-shadow: 0 0 0 1px rgba(51, 187, 255, 0.5);
+}
+
+.rb-portal .hero-banner {
+    background: var(--hero-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    margin-bottom: 20px;
+    font-size: 0.85rem;
+}
+
+.rb-portal .hero-banner strong {
+    color: var(--primary);
+}
+
+.rb-portal .hero-banner-sub {
+    margin-top: 4px;
+    color: var(--text-muted);
+}
+
+.rb-portal .search-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    margin-bottom: 24px;
+}
+
+.rb-portal .search-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.rb-portal .search-input {
+    flex: 2;
+    min-width: 200px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 0.9rem;
+    font-family: inherit;
+    outline: none;
+}
+
+.rb-portal .search-input:focus,
+.rb-portal .search-select:focus {
+    border-color: var(--primary);
+}
+
+.rb-portal .search-input-tag { flex: 1.5; }
+.rb-portal .search-input-country { flex: 1; max-width: 140px; text-transform: uppercase; }
+
+.rb-portal .search-select {
+    flex: 1;
+    min-width: 140px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 0.9rem;
+    font-family: inherit;
+    outline: none;
+}
+
+.rb-portal .btn-primary {
+    background-color: var(--primary);
+    background-image: var(--btn-gloss);
+    color: var(--primary-fg);
+    border: none;
+    padding: 10px 18px;
+    border-radius: var(--radius-ctrl);
+    font-weight: 600;
+    font-size: 0.9rem;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--btn-shadow);
+}
+
+.rb-portal .btn-primary:hover {
+    background-color: var(--primary-hover);
+}
+
+.rb-portal .curated-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.rb-portal .curated-label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    align-self: center;
+}
+
+.rb-portal .curated-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 0.75rem;
+    font-family: inherit;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.rb-portal .curated-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+.rb-portal .station-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+}
+
+.rb-portal .grid-message {
+    grid-column: 1 / -1;
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px;
+}
+
+.rb-portal .grid-message-error {
+    color: #ef4444;
+}
+
+.rb-portal .station-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: transform 0.15s, border-color 0.15s;
+}
+
+.rb-portal .station-card:hover {
+    border-color: var(--primary);
+    transform: translateY(-2px);
+}
+
+.rb-portal .station-header {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+
+.rb-portal .station-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    background: #262626;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.rb-portal .station-card-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.rb-portal .station-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-portal .station-tags {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-portal .badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+
+.rb-portal .badge {
+    background: rgba(255, 255, 255, 0.06);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-family: Inconsolata, ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.rb-portal .badge-lossless {
+    background: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+    font-weight: 600;
+}
+
+.rb-portal .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.rb-portal .btn-action {
+    flex: 1;
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    color: #fff;
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-shadow: var(--btn-shadow);
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.rb-portal .btn-action:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: var(--primary);
+}
+
+.rb-portal .btn-play {
+    background: #059669;
+    border-color: #059669;
+}
+
+.rb-portal .btn-play:hover {
+    background: #10b981;
+    border-color: #10b981;
+}
+
+.rb-portal .btn-action.is-saved {
+    background: #059669;
+    border-color: #10b981;
+}
+
+.rb-portal .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #18181b;
+    border: 1px solid var(--primary);
+    padding: 12px 18px;
+    border-radius: var(--radius-ctrl);
+    color: #fff;
+    font-size: 0.85rem;
+    display: none;
+    z-index: 1000;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+/* ============================================================================
+ * 4. ALTERNATIVE THEME: CURRENT rAUDIO STYLE & COLORS ([data-rb-theme="raudio"])
+ *    Matches rern/rAudio colors.css / common.css / main.css:
+ *    - --cm: hsl(200, 100%, 35%) (#0077b3), --cml: #0088cc, --cm60: #33bbff
+ *    - --cgd: hsl(200, 3%, 10%) (#191a1b), --cga: #313335, --cg: #4a4c4f
+ *    - Flat dark #000 canvas, crisp 4px radius (--radius-btn), Lato typography
+ * ============================================================================ */
+[data-rb-theme="raudio"] #radiobrowser-search-bar,
+#radiobrowser-search-bar[data-rb-theme="raudio"] {
+    --rb-bar-bg: var(--cgd, #191a1b);
+    --rb-bar-border: var(--cga, #313335);
+    --rb-bar-radius: var(--radius-btn, 4px);
+    --rb-bar-shadow: var(--shadow-bar, 0 0 10px 4px #000);
+    --rb-badge-bg: var(--cm, #0077b3);
+    --rb-badge-fg: var(--cw, #e6e6e6);
+    --rb-input-bg: #000;
+    --rb-input-border: var(--cga, #313335);
+    --rb-input-fg: var(--cw, #e6e6e6);
+    --rb-input-placeholder: var(--cg60, #96999c);
+    --rb-accent: var(--cm, #0077b3);
+    --rb-accent-hover: var(--cml, #0088cc);
+    --rb-accent-fg: #fff;
+    --rb-btn-bg: var(--cg, #4a4c4f);
+    --rb-btn-fg: var(--cw, #e6e6e6);
+    --rb-btn-border: var(--cgl, #636669);
+    --rb-btn-hover-bg: var(--cgl, #636669);
+    --rb-pill-bg: var(--cga, #313335);
+    --rb-pill-border: var(--cg, #4a4c4f);
+    --rb-pill-fg: var(--cg70, #b0b3b5);
+    --rb-muted: var(--cg60, #96999c);
+    --rb-btn-radius: var(--radius-btn, 4px);
+    --rb-pill-radius: var(--radius-btn, 4px);
+    --rb-font: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+    margin: 6px 0 10px 0;
+    border-left: 3px solid var(--cm, #0077b3);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-input-wrap:focus-within {
+    border-color: var(--cm60, #33bbff);
+    box-shadow: 0 0 0 1px var(--cm, #0077b3);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-search-icon {
+    color: var(--cm60, #33bbff);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-btn-search {
+    background-image: var(--glossy-btn, linear-gradient(to bottom, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.06) 45%, rgba(0,0,0,0) 50%));
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-btn-portal {
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-tags-row {
+    border-top: 1px solid var(--cga, #313335);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-tag-pill:hover {
+    background: var(--cm, #0077b3);
+    border-color: var(--cm60, #33bbff);
+    color: #fff;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] {
+    --rb-modal-bg: #000;
+    --rb-modal-header-bg: var(--cgd, #191a1b);
+    --rb-modal-border: var(--cg, #4a4c4f);
+    --rb-modal-sep: var(--cga, #313335);
+    --rb-modal-row-bg: var(--cgd, #191a1b);
+    --rb-modal-row-border: var(--cga, #313335);
+    --rb-modal-radius: var(--radius-btn, 4px);
+    --rb-row-radius: var(--radius-btn, 4px);
+    --rb-accent: var(--cm60, #33bbff);
+    --rb-muted: var(--cg60, #96999c);
+    --rb-play-bg: var(--cm, #0077b3);
+    --rb-play-hover: var(--cml, #0088cc);
+    --rb-save-bg: var(--cg, #4a4c4f);
+    --rb-save-hover: var(--cgl, #636669);
+    font-family: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-modal-body {
+    padding: 0;
+    gap: 0;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-row {
+    border: none;
+    border-bottom: 1px solid var(--cga, #313335);
+    border-radius: 0;
+    background: #000;
+    padding: 10px 16px;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-row:hover {
+    background: var(--cgd, #191a1b);
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-thumb {
+    border-radius: 2px;
+    background: var(--cga, #313335);
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-btn-mini {
+    border-radius: var(--radius-btn, 4px);
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+/* Portal in rAudio Native Style */
+html[data-rb-theme="raudio"] body.rb-portal,
+body.rb-portal[data-rb-theme="raudio"] {
+    --bg: #000000;
+    --surface: #191a1b;
+    --surface-hover: #313335;
+    --border: #313335;
+    --primary: #0077b3;
+    --primary-hover: #0088cc;
+    --primary-fg: #ffffff;
+    --text: #e6e6e6;
+    --text-muted: #96999c;
+    --success: #009973;
+    --accent: #33bbff;
+    --hero-bg: linear-gradient(135deg, rgba(0, 119, 179, 0.2) 0%, #191a1b 100%);
+    --radius-card: 4px;
+    --radius-ctrl: 4px;
+    --btn-shadow: -2px 2px 4px #000;
+    --btn-gloss: radial-gradient(225% 90% at 100% 0%, hsla(0, 0%, 100%, 0.28) 50%, hsla(0, 0%, 100%, 0) 55%);
+    --portal-font: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body.rb-portal[data-rb-theme="raudio"] header {
+    background: #191a1b;
+    border: 1px solid #313335;
+    border-bottom: 2px solid #0077b3;
+    border-radius: 4px;
+    padding: 12px 16px;
+    box-shadow: 0 0 10px 4px #000;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .nav-btn {
+    background: #4a4c4f;
+    border-color: #636669;
+    color: #e6e6e6;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .nav-btn:hover {
+    background: #0077b3;
+    border-color: #33bbff;
+    color: #fff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .hero-banner strong {
+    color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .curated-btn {
+    border-radius: 4px;
+    background: #313335;
+    border-color: #4a4c4f;
+    color: #b0b3b5;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .curated-btn:hover {
+    background: #0077b3;
+    border-color: #33bbff;
+    color: #fff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .station-icon {
+    border-radius: 2px;
+    background: #313335;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .btn-play {
+    background: #0077b3;
+    border-color: #0077b3;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .btn-play:hover {
+    background: #0088cc;
+    border-color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .badge-lossless {
+    background: rgba(51, 187, 255, 0.16);
+    color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .toast {
+    background: #191a1b;
+    border-color: #0077b3;
+    box-shadow: 0 5px 5px 0 #000;
+}
+CSS_EOF
+chmod 644 "$DIR_ASSETS_CSS/radiobrowser.css"
+chown http:http "$DIR_ASSETS_CSS/radiobrowser.css" 2>/dev/null || true
+
 # 4. Deploy JavaScript Hook for [Library] -> [Web Radio]
 echo "==> [4/7] Injecting Search Field and Link into [Library] -> [Web Radio]..."
 cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
@@ -1440,6 +2428,33 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
     const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
     const RB_PORTAL_URL = BASE_PREFIX + '/radiobrowser/';
     const RB_API_URL = BASE_PREFIX + '/app/radiobrowser.php';
+    const RB_CSS_URL = BASE_PREFIX + '/assets/css/radiobrowser.css?v=1.0.1';
+    const THEME_KEY = 'rb_ui_theme';
+
+    function getActiveTheme() {
+        try {
+            const saved = localStorage.getItem(THEME_KEY);
+            if (saved === 'raudio' || saved === 'amber') return saved;
+        } catch (e) {}
+        return 'amber';
+    }
+
+    function applyHookTheme() {
+        const theme = getActiveTheme();
+        const bar = document.getElementById('radiobrowser-search-bar');
+        const modal = document.getElementById('rb-quick-results-modal');
+        if (bar) bar.setAttribute('data-rb-theme', theme);
+        if (modal) modal.setAttribute('data-rb-theme', theme);
+    }
+
+    function ensureStylesheet() {
+        if (document.getElementById('rb-addon-css')) return;
+        const link = document.createElement('link');
+        link.id = 'rb-addon-css';
+        link.rel = 'stylesheet';
+        link.href = RB_CSS_URL;
+        (document.head || document.documentElement).appendChild(link);
+    }
 
     function escapeHtml(str) {
         return String(str || '')
@@ -1556,9 +2571,12 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             return;
         }
 
+        ensureStylesheet();
+
         // If container already exists and is attached to DOM, ensure it is visible
         if (container && document.body.contains(container)) {
             container.style.display = 'flex';
+            applyHookTheme();
             return;
         }
 
@@ -1570,246 +2588,18 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             container = document.createElement('div');
             container.id = 'radiobrowser-search-bar';
             container.innerHTML = `
-                <style>
-                    #radiobrowser-search-bar {
-                        display: flex;
-                        flex-direction: column;
-                        gap: 10px;
-                        padding: 12px 16px;
-                        margin: 10px 14px 14px 14px;
-                        background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(28, 25, 23, 0.95) 100%);
-                        border: 1px solid rgba(245, 158, 11, 0.4);
-                        border-radius: 14px;
-                        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-                        z-index: 99;
-                        position: relative;
-                        clear: both;
-                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-                    }
-                    #radiobrowser-search-bar.fixed-bar-dock {
-                        position: fixed;
-                        bottom: 46px;
-                        left: 12px;
-                        right: 12px;
-                        max-width: 960px;
-                        margin: 0 auto;
-                        z-index: 1000;
-                    }
-                    .rb-top-row {
-                        display: flex;
-                        flex-wrap: wrap;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 10px;
-                    }
-                    .rb-search-left {
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                        flex: 1;
-                        min-width: 260px;
-                    }
-                    .rb-badge {
-                        background: #f59e0b;
-                        color: #000;
-                        font-size: 10px;
-                        font-weight: 800;
-                        padding: 2px 6px;
-                        border-radius: 4px;
-                        text-transform: uppercase;
-                        letter-spacing: 0.5px;
-                        white-space: nowrap;
-                    }
-                    .rb-input-wrap {
-                        display: flex;
-                        align-items: center;
-                        flex: 1;
-                        background: #171513;
-                        border: 1px solid #44403c;
-                        border-radius: 8px;
-                        padding: 0 10px;
-                        transition: border-color 0.2s, box-shadow 0.2s;
-                    }
-                    .rb-input-wrap:focus-within {
-                        border-color: #f59e0b;
-                        box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
-                    }
-                    .rb-input-field {
-                        flex: 1;
-                        background: transparent;
-                        border: none;
-                        padding: 9px 8px;
-                        color: #f5f5f4;
-                        font-size: 13px;
-                        outline: none;
-                    }
-                    .rb-input-field::placeholder {
-                        color: #78716c;
-                    }
-                    .rb-btn {
-                        padding: 8px 14px;
-                        border-radius: 8px;
-                        font-size: 12px;
-                        font-weight: 600;
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
-                        text-decoration: none;
-                        border: none;
-                        transition: all 0.2s;
-                        white-space: nowrap;
-                    }
-                    .rb-btn-search {
-                        background: #f59e0b;
-                        color: #0c0a09;
-                    }
-                    .rb-btn-search:hover {
-                        background: #d97706;
-                        color: #000;
-                    }
-                    .rb-btn-portal {
-                        background: #292524;
-                        color: #f5f5f4;
-                        border: 1px solid #44403c;
-                    }
-                    .rb-btn-portal:hover {
-                        background: #44403c;
-                        color: #fff;
-                        border-color: #f59e0b;
-                    }
-                    .rb-tags-row {
-                        display: flex;
-                        flex-wrap: wrap;
-                        align-items: center;
-                        gap: 6px;
-                        padding-top: 4px;
-                        border-top: 1px dashed rgba(245, 158, 11, 0.2);
-                    }
-                    .rb-tag-label {
-                        font-size: 11px;
-                        color: #a8a29e;
-                        font-weight: 500;
-                        margin-right: 2px;
-                    }
-                    .rb-tag-pill {
-                        background: #262320;
-                        border: 1px solid #3c3732;
-                        color: #d6d3d1;
-                        padding: 3px 8px;
-                        border-radius: 12px;
-                        font-size: 11px;
-                        cursor: pointer;
-                        transition: all 0.15s;
-                    }
-                    .rb-tag-pill:hover {
-                        background: rgba(245, 158, 11, 0.2);
-                        border-color: #f59e0b;
-                        color: #f59e0b;
-                    }
-                    #rb-quick-results-modal {
-                        display: none;
-                        position: fixed;
-                        top: 0; left: 0; right: 0; bottom: 0;
-                        background: rgba(0, 0, 0, 0.82);
-                        backdrop-filter: blur(6px);
-                        z-index: 99999;
-                        align-items: center;
-                        justify-content: center;
-                        padding: 16px;
-                    }
-                    .rb-modal-content {
-                        background: #171513;
-                        border: 1px solid #44403c;
-                        border-radius: 16px;
-                        width: 100%;
-                        max-width: 760px;
-                        max-height: 85vh;
-                        display: flex;
-                        flex-direction: column;
-                        overflow: hidden;
-                        box-shadow: 0 24px 48px rgba(0, 0, 0, 0.7);
-                    }
-                    .rb-modal-header {
-                        padding: 14px 18px;
-                        border-bottom: 1px solid #292524;
-                        display: flex;
-                        justify-content: space-between;
-                        align-items: center;
-                        background: #1f1b18;
-                    }
-                    .rb-modal-body {
-                        padding: 16px;
-                        overflow-y: auto;
-                        display: flex;
-                        flex-direction: column;
-                        gap: 10px;
-                    }
-                    .rb-station-row {
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        background: #23201d;
-                        border: 1px solid #38332e;
-                        padding: 10px 14px;
-                        border-radius: 10px;
-                        gap: 12px;
-                        transition: border-color 0.15s;
-                    }
-                    .rb-station-row:hover {
-                        border-color: #f59e0b;
-                    }
-                    .rb-station-info {
-                        display: flex;
-                        align-items: center;
-                        gap: 12px;
-                        flex: 1;
-                        min-width: 0;
-                    }
-                    .rb-station-name {
-                        font-weight: 600;
-                        color: #fff;
-                        font-size: 13px;
-                        white-space: nowrap;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                    }
-                    .rb-station-sub {
-                        font-size: 11px;
-                        color: #a8a29e;
-                        margin-top: 2px;
-                    }
-                    .rb-actions-group {
-                        display: flex;
-                        gap: 6px;
-                    }
-                    .rb-btn-mini {
-                        padding: 6px 12px;
-                        font-size: 11px;
-                        border-radius: 6px;
-                        cursor: pointer;
-                        border: none;
-                        font-weight: 600;
-                        transition: opacity 0.2s;
-                    }
-                    .rb-btn-mini-play { background: #059669; color: #fff; }
-                    .rb-btn-mini-play:hover { background: #10b981; }
-                    .rb-btn-mini-save { background: #d97706; color: #fff; }
-                    .rb-btn-mini-save:hover { background: #f59e0b; }
-                </style>
-
                 <div class="rb-top-row">
-                    <div class="rb-search-left" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <div class="rb-search-left">
                         <span class="rb-badge">Radio Browser</span>
-                        <div class="rb-input-wrap" style="flex: 2; min-width: 180px;">
-                            <span style="color:#f59e0b; font-size: 14px; margin-right: 4px;">🔍</span>
+                        <div class="rb-input-wrap rb-input-wrap-name">
+                            <span class="rb-search-icon">🔍</span>
                             <input type="text" id="rb-inline-input" class="rb-input-field" placeholder="Station name..." />
                         </div>
-                        <div class="rb-input-wrap" style="flex: 1.2; min-width: 120px;">
+                        <div class="rb-input-wrap rb-input-wrap-tag">
                             <input type="text" id="rb-inline-tag" class="rb-input-field" placeholder="Tag / Genre..." />
                         </div>
-                        <div class="rb-input-wrap" style="width: 75px; min-width: 65px;">
-                            <input type="text" id="rb-inline-country" class="rb-input-field" placeholder="Country" maxlength="2" style="text-transform: uppercase;" />
+                        <div class="rb-input-wrap rb-input-wrap-country">
+                            <input type="text" id="rb-inline-country" class="rb-input-field rb-input-field-upper" placeholder="Country" maxlength="2" />
                         </div>
                         <button type="button" id="rb-inline-search-btn" class="rb-btn rb-btn-search">Search</button>
                     </div>
@@ -1852,6 +2642,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             }
         }
         container.style.display = 'flex';
+        applyHookTheme();
 
         // Bind search actions
         const input = document.getElementById('rb-inline-input');
@@ -1867,10 +2658,27 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
         };
 
         if (btn) btn.onclick = triggerSearch;
+        if (!container._rbKeyBound) {
+            container._rbKeyBound = true;
+            const stopShortcutLeak = (e) => {
+                if (e.key !== 'Tab') {
+                    e.stopPropagation();
+                }
+            };
+            container.addEventListener('keydown', stopShortcutLeak);
+            container.addEventListener('keyup', stopShortcutLeak);
+            container.addEventListener('keypress', stopShortcutLeak);
+        }
         [input, tagInput, countryInput].forEach(el => {
             if (el) {
-                el.onkeypress = (e) => {
-                    if (e.key === 'Enter') triggerSearch();
+                el.onkeydown = (e) => {
+                    if (e.key !== 'Tab') e.stopPropagation();
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        triggerSearch();
+                    } else if (e.key === 'Escape') {
+                        el.blur();
+                    }
                 };
             }
         });
@@ -1894,6 +2702,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
 
     // Modal Results Renderer
     function ensureModal() {
+        ensureStylesheet();
         let modal = document.getElementById('rb-quick-results-modal');
         if (!modal) {
             modal = document.createElement('div');
@@ -1901,12 +2710,12 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             modal.innerHTML = `
                 <div class="rb-modal-content">
                     <div class="rb-modal-header">
-                        <div style="font-weight: 700; color: #fff; font-size: 15px; display: flex; align-items: center; gap: 8px;">
-                            <span style="color:#f59e0b;">📻</span> Radio-Browser Station Finder
+                        <div class="rb-modal-title">
+                            <span class="rb-modal-title-icon">📻</span> Radio-Browser Station Finder
                         </div>
-                        <button id="rb-modal-close" style="background: none; border: none; color: #a8a29e; font-size: 20px; cursor: pointer; padding: 4px 8px;">✕</button>
+                        <button type="button" id="rb-modal-close" class="rb-modal-close">✕</button>
                     </div>
-                    <div id="rb-modal-status" style="display: none; padding: 8px 18px; font-size: 12px; font-weight: 500; border-bottom: 1px solid #292524;"></div>
+                    <div id="rb-modal-status" class="rb-modal-status"></div>
                     <div id="rb-modal-body" class="rb-modal-body">
                         Loading stations...
                     </div>
@@ -1919,7 +2728,19 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             modal.onclick = (e) => {
                 if (e.target === modal) modal.style.display = 'none';
             };
+            modal.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    modal.style.display = 'none';
+                }
+                if (e.key !== 'Tab') {
+                    e.stopPropagation();
+                }
+            });
+            modal.addEventListener('keyup', (e) => {
+                if (e.key !== 'Tab') e.stopPropagation();
+            });
         }
+        applyHookTheme();
         return modal;
     }
 
@@ -1928,8 +2749,8 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
         const modal = ensureModal();
         modal.style.display = 'flex';
         const body = document.getElementById('rb-modal-body');
-        const label = [term, tag, country].filter(Boolean).join(' · ');
-        body.innerHTML = '<div style="text-align: center; color: #a8a29e; padding: 30px;"><div style="font-size:24px;margin-bottom:8px;">⏳</div>Querying Radio Browser mirrors for "' + label + '"...</div>';
+        const label = escapeHtml([term, tag, country].filter(Boolean).join(' · '));
+        body.innerHTML = '<div class="rb-modal-message"><div style="font-size:24px;margin-bottom:8px;">⏳</div>Querying Radio Browser mirrors for "' + label + '"...</div>';
 
         try {
             let query = 'limit=25&hidebroken=true&order=votes&reverse=true';
@@ -1941,7 +2762,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             const stations = await resp.json();
 
             if (!stations || stations.length === 0) {
-                body.innerHTML = '<div style="text-align: center; color: #a8a29e; padding: 30px;">No stations found for "' + label + '". <a href="' + RB_PORTAL_URL + '" style="color: #f59e0b; text-decoration: underline;">Open full search portal</a></div>';
+                body.innerHTML = '<div class="rb-modal-message">No stations found for "' + label + '". <a href="' + RB_PORTAL_URL + '" style="color: var(--rb-accent); text-decoration: underline;">Open full search portal</a></div>';
                 return;
             }
 
@@ -1969,11 +2790,11 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
                 return `
                     <div class="rb-station-row">
                         <div class="rb-station-info">
-                            <img src="${escapeHtml(icon)}" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #1c1917;" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
-                            <div style="min-width: 0; flex: 1;">
+                            <img src="${escapeHtml(icon)}" class="rb-station-thumb" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
+                            <div class="rb-station-meta">
                                 <div class="rb-station-name" title="${safeName}">${safeName}</div>
                                 <div class="rb-station-sub">
-                                    <span style="color:${isFlac ? '#10b981' : '#f59e0b'}; font-weight: 600;">${safeCodec}</span>
+                                    <span class="rb-codec-tag ${isFlac ? 'is-flac' : ''}">${safeCodec}</span>
                                     · ${Number(s.bitrate) || 128} kbps · ${safeCountry}
                                 </div>
                             </div>
@@ -2061,8 +2882,8 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
         if (!statusEl) return;
         statusEl.textContent = msg;
         statusEl.style.display = 'block';
-        statusEl.style.background = isError ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.14)';
-        statusEl.style.color = isError ? '#fca5a5' : '#6ee7b7';
+        statusEl.classList.toggle('is-error', !!isError);
+        statusEl.classList.toggle('is-success', !isError);
     }
 
     function refreshRaudioWebRadio(savedDir) {
@@ -2140,9 +2961,7 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
             if (json && json.success) {
                 if (btn) {
                     btn.textContent = '✓ Added';
-                    btn.style.background = '#059669';
-                    btn.style.borderColor = '#10b981';
-                    btn.style.color = '#fff';
+                    btn.classList.add('is-added');
                 }
                 setModalStatus('✓ Added "' + (json.saved || stationName) + '" to ' + (json.dir || targetDir), false);
                 if (typeof window.BANNER === 'function') {
@@ -2242,9 +3061,12 @@ cat <<'HOOK_EOF' > "$DIR_ASSETS_JS/radiobrowser-webradio-hook.js"
         attributeFilter: ['class', 'style', 'data-mode']
     });
 
-    // Handle history/hash navigation
+    // Handle history/hash/storage theme changes
     window.addEventListener('hashchange', onDomOrViewUpdate);
     window.addEventListener('popstate', onDomOrViewUpdate);
+    window.addEventListener('storage', function (e) {
+        if (!e || e.key === THEME_KEY) applyHookTheme();
+    });
 
     // Periodic check for rAudio SPA navigation
     setInterval(onDomOrViewUpdate, 800);
@@ -2426,6 +3248,7 @@ echo "==> [rAudio Addon] Removing Radio Browser Plugin..."
 rm -f /srv/http/bash/radiobrowser.sh
 rm -f /srv/http/app/radiobrowser.php
 rm -f /srv/http/assets/js/radiobrowser-webradio-hook.js
+rm -f /srv/http/assets/css/radiobrowser.css
 rm -rf /srv/http/radiobrowser
 rm -rf /srv/http/data/radiobrowser
 rm -f /srv/http/data/system/raudio-radiobrowser.conf
@@ -2445,6 +3268,17 @@ for file in "/srv/http/index.php" "/srv/http/app/index.php" "/srv/http/index.htm
         }' "$file" > "${file}.rb.tmp" && cat "${file}.rb.tmp" > "$file" && rm -f "${file}.rb.tmp"
     fi
 done
+
+if [[ -f "/srv/http/assets/js/shortcut.js" ]]; then
+    if [[ -f "/srv/http/assets/js/shortcut.js.rb.bak" ]]; then
+        cp -f /srv/http/assets/js/shortcut.js.rb.bak /srv/http/assets/js/shortcut.js 2>/dev/null || true
+        rm -f /srv/http/assets/js/shortcut.js.rb.bak 2>/dev/null || true
+    else
+        sed -i -e '/^[[:space:]]*if ( \$( e\.target )\.closest( '\''#radiobrowser-search-bar, #rb-quick-results-modal'\'' )\.length ) return$/d' \
+               -e "s|if ( V\.playback || \$search\.length || \$( e\.target )\.closest( '#radiobrowser-search-bar, #rb-quick-results-modal, input, textarea' )\.length ) return|if ( V.playback || \$search.length ) return|g" \
+               /srv/http/assets/js/shortcut.js 2>/dev/null || true
+    fi
+fi
 
 command -v redis-cli &>/dev/null && redis-cli publish webradio reload &>/dev/null || true
 echo "==> [rAudio Addon] Radio Browser Plugin successfully uninstalled."

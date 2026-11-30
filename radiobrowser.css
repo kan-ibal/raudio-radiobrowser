@@ -1,0 +1,1048 @@
+/* ============================================================================
+ * rAudio Radio Browser - Shared Stylesheet (Search Bar, Modal & Portal)
+ * Target Path on rAudio: /srv/http/assets/css/radiobrowser.css
+ * Themes:
+ *   - default / [data-rb-theme="amber"]  : Classic Amber & Warm Stone
+ *   - [data-rb-theme="raudio"]           : Current rAudio Native (Cyan-Blue / Carbon)
+ * ============================================================================ */
+
+/* ============================================================================
+ * 1. WEBRADIO SEARCH BAR HOOK (#radiobrowser-search-bar)
+ * ============================================================================ */
+#radiobrowser-search-bar {
+    --rb-bar-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(28, 25, 23, 0.95) 100%);
+    --rb-bar-border: rgba(245, 158, 11, 0.4);
+    --rb-bar-radius: 14px;
+    --rb-bar-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --rb-badge-bg: #f59e0b;
+    --rb-badge-fg: #000;
+    --rb-input-bg: #171513;
+    --rb-input-border: #44403c;
+    --rb-input-fg: #f5f5f4;
+    --rb-input-placeholder: #78716c;
+    --rb-accent: #f59e0b;
+    --rb-accent-hover: #d97706;
+    --rb-accent-fg: #0c0a09;
+    --rb-btn-bg: #292524;
+    --rb-btn-fg: #f5f5f4;
+    --rb-btn-border: #44403c;
+    --rb-btn-hover-bg: #44403c;
+    --rb-pill-bg: #262320;
+    --rb-pill-border: #3c3732;
+    --rb-pill-fg: #d6d3d1;
+    --rb-muted: #a8a29e;
+    --rb-btn-radius: 8px;
+    --rb-pill-radius: 12px;
+    --rb-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 16px;
+    margin: 10px 14px 14px 14px;
+    background: var(--rb-bar-bg);
+    border: 1px solid var(--rb-bar-border);
+    border-radius: var(--rb-bar-radius);
+    box-shadow: var(--rb-bar-shadow);
+    z-index: 99;
+    position: relative;
+    clear: both;
+    font-family: var(--rb-font);
+    color: var(--rb-input-fg);
+}
+
+#radiobrowser-search-bar.fixed-bar-dock {
+    position: fixed;
+    bottom: 46px;
+    left: 12px;
+    right: 12px;
+    max-width: 960px;
+    margin: 0 auto;
+    z-index: 1000;
+}
+
+.rb-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.rb-search-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 260px;
+}
+
+.rb-badge {
+    background: var(--rb-badge-bg);
+    color: var(--rb-badge-fg);
+    font-size: 10px;
+    font-weight: 800;
+    padding: 3px 7px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.rb-input-wrap {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    background: var(--rb-input-bg);
+    border: 1px solid var(--rb-input-border);
+    border-radius: var(--rb-btn-radius);
+    padding: 0 10px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.rb-input-wrap:focus-within {
+    border-color: var(--rb-accent);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+}
+
+.rb-input-wrap-name { flex: 2; min-width: 180px; }
+.rb-input-wrap-tag { flex: 1.2; min-width: 120px; }
+.rb-input-wrap-country { flex: 0 0 75px; width: 75px; min-width: 65px; }
+
+.rb-search-icon {
+    color: var(--rb-accent);
+    font-size: 14px;
+    margin-right: 4px;
+}
+
+.rb-input-field {
+    flex: 1;
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 9px 6px;
+    color: var(--rb-input-fg);
+    font-size: 13px;
+    outline: none;
+    font-family: inherit;
+}
+
+.rb-input-field-upper {
+    text-transform: uppercase;
+}
+
+.rb-input-field::placeholder {
+    color: var(--rb-input-placeholder);
+}
+
+.rb-btn {
+    padding: 8px 14px;
+    border-radius: var(--rb-btn-radius);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    border: none;
+    transition: all 0.2s;
+    white-space: nowrap;
+    font-family: inherit;
+}
+
+.rb-btn-search {
+    background: var(--rb-accent);
+    color: var(--rb-accent-fg);
+}
+
+.rb-btn-search:hover {
+    background: var(--rb-accent-hover);
+    color: var(--rb-accent-fg);
+}
+
+.rb-btn-portal {
+    background: var(--rb-btn-bg);
+    color: var(--rb-btn-fg);
+    border: 1px solid var(--rb-btn-border);
+}
+
+.rb-btn-portal:hover {
+    background: var(--rb-btn-hover-bg);
+    color: #fff;
+    border-color: var(--rb-accent);
+}
+
+.rb-tags-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(245, 158, 11, 0.22);
+}
+
+.rb-tag-label {
+    font-size: 11px;
+    color: var(--rb-muted);
+    font-weight: 500;
+    margin-right: 2px;
+}
+
+.rb-tag-pill {
+    background: var(--rb-pill-bg);
+    border: 1px solid var(--rb-pill-border);
+    color: var(--rb-pill-fg);
+    padding: 3px 8px;
+    border-radius: var(--rb-pill-radius);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.rb-tag-pill:hover {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: var(--rb-accent);
+    color: var(--rb-accent);
+}
+
+/* ============================================================================
+ * 2. QUICK RESULTS MODAL (#rb-quick-results-modal)
+ * ============================================================================ */
+#rb-quick-results-modal {
+    --rb-modal-bg: #171513;
+    --rb-modal-header-bg: #1f1b18;
+    --rb-modal-border: #44403c;
+    --rb-modal-sep: #292524;
+    --rb-modal-row-bg: #23201d;
+    --rb-modal-row-border: #38332e;
+    --rb-modal-radius: 16px;
+    --rb-row-radius: 10px;
+    --rb-accent: #f59e0b;
+    --rb-muted: #a8a29e;
+    --rb-play-bg: #059669;
+    --rb-play-hover: #10b981;
+    --rb-save-bg: #d97706;
+    --rb-save-hover: #f59e0b;
+
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(6px);
+    z-index: 99999;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.rb-modal-content {
+    background: var(--rb-modal-bg);
+    border: 1px solid var(--rb-modal-border);
+    border-radius: var(--rb-modal-radius);
+    width: 100%;
+    max-width: 760px;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.75);
+}
+
+.rb-modal-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--rb-modal-sep);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--rb-modal-header-bg);
+}
+
+.rb-modal-title {
+    font-weight: 700;
+    color: #fff;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.rb-modal-title-icon {
+    color: var(--rb-accent);
+}
+
+.rb-modal-close {
+    background: none;
+    border: none;
+    color: var(--rb-muted);
+    font-size: 20px;
+    cursor: pointer;
+    padding: 4px 8px;
+    line-height: 1;
+}
+
+.rb-modal-close:hover {
+    color: #fff;
+}
+
+.rb-modal-status {
+    display: none;
+    padding: 8px 18px;
+    font-size: 12px;
+    font-weight: 500;
+    border-bottom: 1px solid var(--rb-modal-sep);
+}
+
+.rb-modal-status.is-success {
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+}
+
+.rb-modal-status.is-error {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+}
+
+.rb-modal-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.rb-modal-message {
+    text-align: center;
+    color: var(--rb-muted);
+    padding: 30px;
+    font-size: 13px;
+}
+
+.rb-modal-message-error {
+    color: #ef4444;
+}
+
+.rb-station-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--rb-modal-row-bg);
+    border: 1px solid var(--rb-modal-row-border);
+    padding: 10px 14px;
+    border-radius: var(--rb-row-radius);
+    gap: 12px;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.rb-station-row:hover {
+    border-color: var(--rb-accent);
+}
+
+.rb-station-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+}
+
+.rb-station-thumb {
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    object-fit: cover;
+    background: #1c1917;
+    flex-shrink: 0;
+}
+
+.rb-station-meta {
+    min-width: 0;
+    flex: 1;
+}
+
+.rb-station-name {
+    font-weight: 600;
+    color: #fff;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-station-sub {
+    font-size: 11px;
+    color: var(--rb-muted);
+    margin-top: 2px;
+}
+
+.rb-codec-tag {
+    color: var(--rb-accent);
+    font-weight: 600;
+}
+
+.rb-codec-tag.is-flac {
+    color: #10b981;
+}
+
+.rb-actions-group {
+    display: flex;
+    gap: 6px;
+}
+
+.rb-btn-mini {
+    padding: 6px 12px;
+    font-size: 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: none;
+    font-weight: 600;
+    transition: opacity 0.2s, background 0.15s;
+}
+
+.rb-btn-mini-play { background: var(--rb-play-bg); color: #fff; }
+.rb-btn-mini-play:hover { background: var(--rb-play-hover); }
+.rb-btn-mini-save { background: var(--rb-save-bg); color: #fff; }
+.rb-btn-mini-save:hover { background: var(--rb-save-hover); }
+.rb-btn-mini-save.is-added {
+    background: #059669;
+    color: #fff;
+}
+
+/* ============================================================================
+ * 3. RADIO BROWSER PORTAL (body.rb-portal)
+ * ============================================================================ */
+body.rb-portal {
+    --bg: #0c0a09;
+    --surface: #1c1917;
+    --surface-hover: #292524;
+    --border: #44403c;
+    --primary: #f59e0b;
+    --primary-hover: #d97706;
+    --primary-fg: #000000;
+    --text: #f5f5f4;
+    --text-muted: #a8a29e;
+    --success: #10b981;
+    --accent: #06b6d4;
+    --hero-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(6, 182, 212, 0.06));
+    --radius-card: 12px;
+    --radius-ctrl: 8px;
+    --btn-shadow: none;
+    --btn-gloss: none;
+    --portal-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+    font-family: var(--portal-font);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    padding: 16px;
+    margin: 0;
+    min-height: 100vh;
+}
+
+body.rb-portal * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+.rb-portal .container {
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+.rb-portal header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 20px;
+}
+
+.rb-portal .header-title h1 {
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: #fff;
+}
+
+.rb-portal .header-title p {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.rb-portal .rb-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.rb-portal .rb-style-picker {
+    position: relative;
+}
+
+.rb-portal .nav-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    border-radius: var(--radius-ctrl);
+    font-size: 0.85rem;
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--btn-shadow);
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.rb-portal .nav-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--primary);
+}
+
+.rb-portal .rb-style-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 220px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.7);
+    padding: 6px;
+    z-index: 200;
+}
+
+.rb-portal .rb-style-menu.open {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.rb-portal .rb-style-option {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: calc(var(--radius-ctrl) - 2px);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.rb-portal .rb-style-option:hover {
+    background: var(--surface-hover);
+}
+
+.rb-portal .rb-style-option.active {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 600;
+}
+
+.rb-portal .rb-style-swatch {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: -1px;
+}
+
+.rb-portal .rb-style-swatch-amber {
+    background: #f59e0b;
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.45);
+}
+
+.rb-portal .rb-style-swatch-raudio {
+    background: #0077b3;
+    box-shadow: 0 0 0 1px rgba(51, 187, 255, 0.5);
+}
+
+.rb-portal .hero-banner {
+    background: var(--hero-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    margin-bottom: 20px;
+    font-size: 0.85rem;
+}
+
+.rb-portal .hero-banner strong {
+    color: var(--primary);
+}
+
+.rb-portal .hero-banner-sub {
+    margin-top: 4px;
+    color: var(--text-muted);
+}
+
+.rb-portal .search-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 16px;
+    margin-bottom: 24px;
+}
+
+.rb-portal .search-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.rb-portal .search-input {
+    flex: 2;
+    min-width: 200px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 0.9rem;
+    font-family: inherit;
+    outline: none;
+}
+
+.rb-portal .search-input:focus,
+.rb-portal .search-select:focus {
+    border-color: var(--primary);
+}
+
+.rb-portal .search-input-tag { flex: 1.5; }
+.rb-portal .search-input-country { flex: 1; max-width: 140px; text-transform: uppercase; }
+
+.rb-portal .search-select {
+    flex: 1;
+    min-width: 140px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctrl);
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 0.9rem;
+    font-family: inherit;
+    outline: none;
+}
+
+.rb-portal .btn-primary {
+    background-color: var(--primary);
+    background-image: var(--btn-gloss);
+    color: var(--primary-fg);
+    border: none;
+    padding: 10px 18px;
+    border-radius: var(--radius-ctrl);
+    font-weight: 600;
+    font-size: 0.9rem;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--btn-shadow);
+}
+
+.rb-portal .btn-primary:hover {
+    background-color: var(--primary-hover);
+}
+
+.rb-portal .curated-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.rb-portal .curated-label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    align-self: center;
+}
+
+.rb-portal .curated-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 0.75rem;
+    font-family: inherit;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.rb-portal .curated-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+.rb-portal .station-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+}
+
+.rb-portal .grid-message {
+    grid-column: 1 / -1;
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px;
+}
+
+.rb-portal .grid-message-error {
+    color: #ef4444;
+}
+
+.rb-portal .station-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: transform 0.15s, border-color 0.15s;
+}
+
+.rb-portal .station-card:hover {
+    border-color: var(--primary);
+    transform: translateY(-2px);
+}
+
+.rb-portal .station-header {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+
+.rb-portal .station-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    background: #262626;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.rb-portal .station-card-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.rb-portal .station-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-portal .station-tags {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rb-portal .badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+
+.rb-portal .badge {
+    background: rgba(255, 255, 255, 0.06);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-family: Inconsolata, ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.rb-portal .badge-lossless {
+    background: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+    font-weight: 600;
+}
+
+.rb-portal .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.rb-portal .btn-action {
+    flex: 1;
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    color: #fff;
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-family: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-shadow: var(--btn-shadow);
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.rb-portal .btn-action:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-color: var(--primary);
+}
+
+.rb-portal .btn-play {
+    background: #059669;
+    border-color: #059669;
+}
+
+.rb-portal .btn-play:hover {
+    background: #10b981;
+    border-color: #10b981;
+}
+
+.rb-portal .btn-action.is-saved {
+    background: #059669;
+    border-color: #10b981;
+}
+
+.rb-portal .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #18181b;
+    border: 1px solid var(--primary);
+    padding: 12px 18px;
+    border-radius: var(--radius-ctrl);
+    color: #fff;
+    font-size: 0.85rem;
+    display: none;
+    z-index: 1000;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+/* ============================================================================
+ * 4. ALTERNATIVE THEME: CURRENT rAUDIO STYLE & COLORS ([data-rb-theme="raudio"])
+ *    Matches rern/rAudio colors.css / common.css / main.css:
+ *    - --cm: hsl(200, 100%, 35%) (#0077b3), --cml: #0088cc, --cm60: #33bbff
+ *    - --cgd: hsl(200, 3%, 10%) (#191a1b), --cga: #313335, --cg: #4a4c4f
+ *    - Flat dark #000 canvas, crisp 4px radius (--radius-btn), Lato typography
+ * ============================================================================ */
+[data-rb-theme="raudio"] #radiobrowser-search-bar,
+#radiobrowser-search-bar[data-rb-theme="raudio"] {
+    --rb-bar-bg: var(--cgd, #191a1b);
+    --rb-bar-border: var(--cga, #313335);
+    --rb-bar-radius: var(--radius-btn, 4px);
+    --rb-bar-shadow: var(--shadow-bar, 0 0 10px 4px #000);
+    --rb-badge-bg: var(--cm, #0077b3);
+    --rb-badge-fg: var(--cw, #e6e6e6);
+    --rb-input-bg: #000;
+    --rb-input-border: var(--cga, #313335);
+    --rb-input-fg: var(--cw, #e6e6e6);
+    --rb-input-placeholder: var(--cg60, #96999c);
+    --rb-accent: var(--cm, #0077b3);
+    --rb-accent-hover: var(--cml, #0088cc);
+    --rb-accent-fg: #fff;
+    --rb-btn-bg: var(--cg, #4a4c4f);
+    --rb-btn-fg: var(--cw, #e6e6e6);
+    --rb-btn-border: var(--cgl, #636669);
+    --rb-btn-hover-bg: var(--cgl, #636669);
+    --rb-pill-bg: var(--cga, #313335);
+    --rb-pill-border: var(--cg, #4a4c4f);
+    --rb-pill-fg: var(--cg70, #b0b3b5);
+    --rb-muted: var(--cg60, #96999c);
+    --rb-btn-radius: var(--radius-btn, 4px);
+    --rb-pill-radius: var(--radius-btn, 4px);
+    --rb-font: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+    margin: 6px 0 10px 0;
+    border-left: 3px solid var(--cm, #0077b3);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-input-wrap:focus-within {
+    border-color: var(--cm60, #33bbff);
+    box-shadow: 0 0 0 1px var(--cm, #0077b3);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-search-icon {
+    color: var(--cm60, #33bbff);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-btn-search {
+    background-image: var(--glossy-btn, linear-gradient(to bottom, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.06) 45%, rgba(0,0,0,0) 50%));
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-btn-portal {
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-tags-row {
+    border-top: 1px solid var(--cga, #313335);
+}
+
+#radiobrowser-search-bar[data-rb-theme="raudio"] .rb-tag-pill:hover {
+    background: var(--cm, #0077b3);
+    border-color: var(--cm60, #33bbff);
+    color: #fff;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] {
+    --rb-modal-bg: #000;
+    --rb-modal-header-bg: var(--cgd, #191a1b);
+    --rb-modal-border: var(--cg, #4a4c4f);
+    --rb-modal-sep: var(--cga, #313335);
+    --rb-modal-row-bg: var(--cgd, #191a1b);
+    --rb-modal-row-border: var(--cga, #313335);
+    --rb-modal-radius: var(--radius-btn, 4px);
+    --rb-row-radius: var(--radius-btn, 4px);
+    --rb-accent: var(--cm60, #33bbff);
+    --rb-muted: var(--cg60, #96999c);
+    --rb-play-bg: var(--cm, #0077b3);
+    --rb-play-hover: var(--cml, #0088cc);
+    --rb-save-bg: var(--cg, #4a4c4f);
+    --rb-save-hover: var(--cgl, #636669);
+    font-family: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-modal-body {
+    padding: 0;
+    gap: 0;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-row {
+    border: none;
+    border-bottom: 1px solid var(--cga, #313335);
+    border-radius: 0;
+    background: #000;
+    padding: 10px 16px;
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-row:hover {
+    background: var(--cgd, #191a1b);
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-station-thumb {
+    border-radius: 2px;
+    background: var(--cga, #313335);
+}
+
+#rb-quick-results-modal[data-rb-theme="raudio"] .rb-btn-mini {
+    border-radius: var(--radius-btn, 4px);
+    box-shadow: var(--shadow-btn, -2px 2px 4px #000);
+}
+
+/* Portal in rAudio Native Style */
+html[data-rb-theme="raudio"] body.rb-portal,
+body.rb-portal[data-rb-theme="raudio"] {
+    --bg: #000000;
+    --surface: #191a1b;
+    --surface-hover: #313335;
+    --border: #313335;
+    --primary: #0077b3;
+    --primary-hover: #0088cc;
+    --primary-fg: #ffffff;
+    --text: #e6e6e6;
+    --text-muted: #96999c;
+    --success: #009973;
+    --accent: #33bbff;
+    --hero-bg: linear-gradient(135deg, rgba(0, 119, 179, 0.2) 0%, #191a1b 100%);
+    --radius-card: 4px;
+    --radius-ctrl: 4px;
+    --btn-shadow: -2px 2px 4px #000;
+    --btn-gloss: radial-gradient(225% 90% at 100% 0%, hsla(0, 0%, 100%, 0.28) 50%, hsla(0, 0%, 100%, 0) 55%);
+    --portal-font: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body.rb-portal[data-rb-theme="raudio"] header {
+    background: #191a1b;
+    border: 1px solid #313335;
+    border-bottom: 2px solid #0077b3;
+    border-radius: 4px;
+    padding: 12px 16px;
+    box-shadow: 0 0 10px 4px #000;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .nav-btn {
+    background: #4a4c4f;
+    border-color: #636669;
+    color: #e6e6e6;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .nav-btn:hover {
+    background: #0077b3;
+    border-color: #33bbff;
+    color: #fff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .hero-banner strong {
+    color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .curated-btn {
+    border-radius: 4px;
+    background: #313335;
+    border-color: #4a4c4f;
+    color: #b0b3b5;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .curated-btn:hover {
+    background: #0077b3;
+    border-color: #33bbff;
+    color: #fff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .station-icon {
+    border-radius: 2px;
+    background: #313335;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .btn-play {
+    background: #0077b3;
+    border-color: #0077b3;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .btn-play:hover {
+    background: #0088cc;
+    border-color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .badge-lossless {
+    background: rgba(51, 187, 255, 0.16);
+    color: #33bbff;
+}
+
+body.rb-portal[data-rb-theme="raudio"] .toast {
+    background: #191a1b;
+    border-color: #0077b3;
+    box-shadow: 0 5px 5px 0 #000;
+}

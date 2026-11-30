@@ -4,18 +4,10 @@ Radio Browser integration for **rAudio** (Arch Linux ARM / Raspberry Pi), built 
 
 ---
 
-## What's New in Version 1.0
+## What's New in Version 1.0.2
 
-1. **Saves streams in rAudio standard**:
-     ```
-     /srv/http/data/webradio/<Category>/<Station Name>/data
-     ```
-     where `data` is a file containing the direct stream hyperlink (e.g. `https://stream.radioparadise.com/flac\n`), with station cover art stored as `coverart.jpg` in the same directory.
-   
-2. **[Library] -> [Web Radio] Search Bar & Portal Link**:
-   - Injects a sleek search field directly into rAudio's `[Library] -> [Web Radio]` header.
-   - Allows instant search across stations directly from the Web Radio screen.
-   - Includes a direct link button: **`[ 🌐 Radio Browser Portal ↗ ]`** to open the full station manager at `/radiobrowser/`.
+1. Disables Backspace shortcut in Search field
+2. Adds css styles.
 
 ---
 

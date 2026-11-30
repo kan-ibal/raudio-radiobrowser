@@ -442,8 +442,42 @@ cmd_fix_library_php() {
         echo "==> $target already patched or no match needed."
     fi
 
-    # Also ensure the standalone web portal directory index is properly populated
+    # Also ensure the standalone web portal directory index and shortcut.js search guard are configured
     cmd_fix_web_portal
+    cmd_fix_shortcut_js
+}
+
+# 6b. Disable Backspace / global library shortcuts in /srv/http/assets/js/shortcut.js when focus is in Radio Browser search fields
+cmd_fix_shortcut_js() {
+    local target="/srv/http/assets/js/shortcut.js"
+    if [[ ! -f "$target" ]]; then
+        echo "==> Note: $target not present on host (simulation or remote container environment)."
+        return 0
+    fi
+
+    [[ ! -f "${target}.rb.bak" ]] && cp -f "$target" "${target}.rb.bak" 2>/dev/null || true
+
+    local has_guard
+    has_guard=$(grep -c "#radiobrowser-search-bar" "$target" 2>/dev/null || true)
+
+    awk -v has_guard="$has_guard" '
+    {
+        if ($0 ~ /if[[:space:]]*\([[:space:]]*V\.playback[[:space:]]*\|\|[[:space:]]*\$search\.length[[:space:]]*\)[[:space:]]*return/) {
+            print "\t\tif ( V.playback || $search.length || $( e.target ).closest( \x27#radiobrowser-search-bar, #rb-quick-results-modal, input, textarea\x27 ).length ) return"
+            changed = 1
+            next
+        }
+        print $0
+        if (has_guard == 0 && !guard_added && $0 ~ /if[[:space:]]*\([[:space:]]*V\.local[[:space:]]*\|\|[[:space:]]*I\.active[[:space:]]*\|\|[[:space:]]*V\.color[[:space:]]*\)[[:space:]]*return/) {
+            print "\tif ( $( e.target ).closest( \x27#radiobrowser-search-bar, #rb-quick-results-modal\x27 ).length ) return"
+            guard_added = 1
+            changed = 1
+        }
+    }' "$target" > "${target}.rb.tmp" && cat "${target}.rb.tmp" > "$target" && rm -f "${target}.rb.tmp"
+
+    chmod 644 "$target" 2>/dev/null || true
+    chown http:http "$target" 2>/dev/null || true
+    echo "==> Ensured $target preserves Backspace & typing inside Radio Browser search fields."
 }
 
 # 7. Ensure standalone portal directory index exists (solves Nginx 403 directory index forbidden)
@@ -492,6 +526,17 @@ PORTAL_PHP
     chmod 755 "$web_dir" 2>/dev/null || true
     chmod 644 "$web_dir"/* 2>/dev/null || true
     chown -R http:http "$web_dir" 2>/dev/null || true
+
+    mkdir -p /srv/http/assets/css
+    if [[ ! -s "/srv/http/assets/css/radiobrowser.css" ]]; then
+        if [[ -f "/addon/radiobrowser.css" ]]; then
+            cp -f "/addon/radiobrowser.css" "/srv/http/assets/css/radiobrowser.css" 2>/dev/null || true
+        elif [[ -f "$(dirname "$0")/../addon/radiobrowser.css" ]]; then
+            cp -f "$(dirname "$0")/../addon/radiobrowser.css" "/srv/http/assets/css/radiobrowser.css" 2>/dev/null || true
+        fi
+        chmod 644 /srv/http/assets/css/radiobrowser.css 2>/dev/null || true
+        chown http:http /srv/http/assets/css/radiobrowser.css 2>/dev/null || true
+    fi
     echo "==> Ensured $web_dir has index.php & index.html with http:http permissions."
 }
 
@@ -537,13 +582,14 @@ case "$1" in
     convert)      cmd_move_images ;;
     fix-php)      cmd_fix_library_php ;;
     fix-web)      cmd_fix_web_portal ;;
+    fix-shortcut) cmd_fix_shortcut_js ;;
     metadata)     cmd_metadata "$2" ;;
     presets)      cmd_presets ;;
     *)
         echo "rAudio Radio Browser Bash Engine"
         echo "Usage: $0 search [name] [tag/genre] [countrycode] [codec] [bitrate] [limit]"
         echo "       $0 search --name '...' --genre '...' --country '...'"
-        echo "       $0 {play|save|move-images|convert|fix-php|fix-web|metadata|presets} [args...]"
+        echo "       $0 {play|save|move-images|convert|fix-php|fix-web|fix-shortcut|metadata|presets} [args...]"
         exit 1
         ;;
 esac

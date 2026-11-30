@@ -4,241 +4,48 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>rAudio Radio Browser · Hi-Fi Station Manager</title>
-    <style>
-        :root {
-            --bg: #0c0a09;
-            --surface: #1c1917;
-            --surface-hover: #292524;
-            --border: #44403c;
-            --primary: #f59e0b;
-            --primary-hover: #d97706;
-            --text: #f5f5f4;
-            --text-muted: #a8a29e;
-            --success: #10b981;
-            --accent: #06b6d4;
-        }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.5;
-            padding: 16px;
-        }
-        .container { max-width: 1000px; margin: 0 auto; }
-        header {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            padding-bottom: 16px;
-            border-bottom: 1px solid var(--border);
-            margin-bottom: 20px;
-        }
-        .header-title h1 { font-size: 1.4rem; font-weight: 700; color: #fff; }
-        .header-title p { font-size: 0.85rem; color: var(--text-muted); }
-        .nav-btn {
-            background: var(--surface);
-            color: var(--text);
-            border: 1px solid var(--border);
-            padding: 8px 14px;
-            border-radius: 8px;
-            font-size: 0.85rem;
-            cursor: pointer;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .nav-btn:hover { background: var(--surface-hover); }
-        .hero-banner {
-            background: linear-gradient(135deg, rgba(245,158,11,0.12), rgba(6,182,212,0.06));
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 20px;
-            font-size: 0.85rem;
-        }
-        .hero-banner strong { color: var(--primary); }
-        .search-panel {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 24px;
-        }
-        .search-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-bottom: 12px;
-        }
-        .search-input {
-            flex: 2;
-            min-width: 200px;
-            background: var(--bg);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 10px 14px;
-            color: #fff;
-            font-size: 0.9rem;
-        }
-        .search-select {
-            flex: 1;
-            min-width: 140px;
-            background: var(--bg);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 10px 14px;
-            color: #fff;
-            font-size: 0.9rem;
-        }
-        .btn-primary {
-            background: var(--primary);
-            color: #000;
-            border: none;
-            padding: 10px 18px;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 0.9rem;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .btn-primary:hover { background: var(--primary-hover); }
-        .curated-tags {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            margin-top: 10px;
-        }
-        .curated-btn {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid var(--border);
-            border-radius: 20px;
-            padding: 4px 12px;
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            cursor: pointer;
-        }
-        .curated-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
-        .station-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 16px;
-        }
-        .station-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            transition: transform 0.15s, border-color 0.15s;
-        }
-        .station-card:hover {
-            border-color: var(--primary);
-            transform: translateY(-2px);
-        }
-        .station-header {
-            display: flex;
-            gap: 12px;
-            align-items: center;
-        }
-        .station-icon {
-            width: 44px;
-            height: 44px;
-            border-radius: 8px;
-            background: #262626;
-            object-fit: cover;
-            flex-shrink: 0;
-        }
-        .station-title {
-            font-weight: 600;
-            font-size: 0.95rem;
-            color: #fff;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .station-tags {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .badges {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-            margin-top: 2px;
-        }
-        .badge {
-            background: rgba(255,255,255,0.06);
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 0.7rem;
-            font-family: monospace;
-        }
-        .badge-lossless {
-            background: rgba(16, 185, 129, 0.2);
-            color: #34d399;
-            font-weight: 600;
-        }
-        .actions {
-            display: flex;
-            gap: 8px;
-            margin-top: auto;
-            padding-top: 8px;
-            border-top: 1px solid rgba(255,255,255,0.05);
-        }
-        .btn-action {
-            flex: 1;
-            background: var(--surface-hover);
-            border: 1px solid var(--border);
-            color: #fff;
-            padding: 8px 10px;
-            border-radius: 6px;
-            font-size: 0.75rem;
-            font-weight: 500;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-        }
-        .btn-action:hover { background: rgba(255,255,255,0.15); }
-        .btn-play { background: #059669; border-color: #059669; }
-        .btn-play:hover { background: #10b981; }
-        .toast {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            background: #18181b;
-            border: 1px solid var(--primary);
-            padding: 12px 18px;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 0.85rem;
-            display: none;
-            z-index: 1000;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-        }
-    </style>
+    <script>
+        (function () {
+            var prefix = window.location.pathname.indexOf('/raudio/') === 0 ? '/raudio' : '';
+            var link = document.createElement('link');
+            link.id = 'rb-stylesheet';
+            link.rel = 'stylesheet';
+            link.href = prefix + '/assets/css/radiobrowser.css?v=1.0.1';
+            document.head.appendChild(link);
+            try {
+                var saved = localStorage.getItem('rb_ui_theme');
+                if (saved === 'raudio' || saved === 'amber') {
+                    document.documentElement.setAttribute('data-rb-theme', saved);
+                }
+            } catch (e) {}
+        })();
+    </script>
 </head>
-<body>
+<body class="rb-portal">
     <div class="container">
         <header>
             <div class="header-title">
                 <h1>Radio-Browser.info · rAudio</h1>
                 <p>Search over 50,000 community stations and add directly to rAudio Web Radio</p>
             </div>
-            <div style="display: flex; gap: 8px;">
-                <a href="/" class="nav-btn">
+            <div class="rb-header-actions">
+                <div class="rb-style-picker" id="rbStylePicker">
+                    <button type="button" id="rbStyleBtn" class="nav-btn" aria-haspopup="true" aria-expanded="false" title="Select Portal & Search Bar Style">
+                        <span id="rbStyleLabel">🎨 Style: Classic Amber</span>
+                        <span>▾</span>
+                    </button>
+                    <div id="rbStyleMenu" class="rb-style-menu" role="menu">
+                        <button type="button" class="rb-style-option" data-theme="amber" role="menuitem">
+                            <span><span class="rb-style-swatch rb-style-swatch-amber"></span>Classic Amber</span>
+                            <span class="rb-style-check" data-check="amber">✓</span>
+                        </button>
+                        <button type="button" class="rb-style-option" data-theme="raudio" role="menuitem">
+                            <span><span class="rb-style-swatch rb-style-swatch-raudio"></span>rAudio Native</span>
+                            <span class="rb-style-check" data-check="raudio"></span>
+                        </button>
+                    </div>
+                </div>
+                <a id="rbBackBtn" href="/" class="nav-btn">
                     ← Back to rAudio Player
                 </a>
             </div>
@@ -246,7 +53,7 @@
 
         <div class="hero-banner">
             <div><strong>rAudio Web Radio Integration Active (Format: /srv/http/data/webradio/&lt;Directory&gt;/data)</strong></div>
-            <div style="margin-top: 4px; color: var(--text-muted);">
+            <div class="hero-banner-sub">
                 In rAudio WebUI, open: <strong>Library &rarr; Web Radio &rarr; Radio Browser</strong>.
                 Use the new search field right inside Web Radio, or click "Add to Web Radio" below.
                 Each station is saved as <code>&lt;Station Directory&gt;/data</code> containing the direct stream hyperlink and cover art!
@@ -255,9 +62,9 @@
 
         <div class="search-panel">
             <div class="search-row">
-                <input type="text" id="searchInput" class="search-input" placeholder="Station name..." value="Paradise" style="flex: 2;">
-                <input type="text" id="tagInput" class="search-input" placeholder="Tag / Genre (e.g. jazz, ambient)..." style="flex: 1.5;">
-                <input type="text" id="countryInput" class="search-input" placeholder="Country (US, PL, DE)..." maxlength="2" style="flex: 1; max-width: 140px; text-transform: uppercase;">
+                <input type="text" id="searchInput" class="search-input" placeholder="Station name..." value="Paradise">
+                <input type="text" id="tagInput" class="search-input search-input-tag" placeholder="Tag / Genre (e.g. jazz, ambient)...">
+                <input type="text" id="countryInput" class="search-input search-input-country" placeholder="Country (US, PL, DE)..." maxlength="2">
                 <select id="codecSelect" class="search-select">
                     <option value="">All Codecs</option>
                     <option value="FLAC">FLAC (Lossless)</option>
@@ -271,24 +78,24 @@
                     <option value="192">192 kbps</option>
                     <option value="128">128 kbps</option>
                 </select>
-                <button class="btn-primary" onclick="doSearch()">
+                <button type="button" class="btn-primary" onclick="doSearch()">
                     🔍 Search
                 </button>
             </div>
             <div class="curated-tags">
-                <span style="font-size: 0.75rem; color: var(--text-muted); align-self: center;">Quick filters:</span>
-                <button class="curated-btn" onclick="quickFilter('', 'flac', '', 'FLAC', 0)">FLAC Lossless</button>
-                <button class="curated-btn" onclick="quickFilter('Linn', 'classical', 'GB', 'MP3', 320)">Linn Classical (GB)</button>
-                <button class="curated-btn" onclick="quickFilter('SomaFM', 'ambient', 'US', '', 256)">SomaFM Ambient (US)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'jazz', 'PL', '', 192)">Polish Jazz (PL)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'jazz', 'US', '', 192)">US Jazz (US)</button>
-                <button class="curated-btn" onclick="quickFilter('', 'classical', 'DE', '', 192)">German Classical (DE)</button>
-                <button class="curated-btn" onclick="seedPresets()">Reload Curated Presets</button>
+                <span class="curated-label">Quick filters:</span>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'flac', '', 'FLAC', 0)">FLAC Lossless</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('Linn', 'classical', 'GB', 'MP3', 320)">Linn Classical (GB)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('SomaFM', 'ambient', 'US', '', 256)">SomaFM Ambient (US)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'jazz', 'PL', '', 192)">Polish Jazz (PL)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'jazz', 'US', '', 192)">US Jazz (US)</button>
+                <button type="button" class="curated-btn" onclick="quickFilter('', 'classical', 'DE', '', 192)">German Classical (DE)</button>
+                <button type="button" class="curated-btn" onclick="seedPresets()">Reload Curated Presets</button>
             </div>
         </div>
 
         <div id="resultsGrid" class="station-grid">
-            <div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">
+            <div class="grid-message">
                 Loading stations...
             </div>
         </div>
@@ -299,7 +106,85 @@
     <script>
         const BASE_PREFIX = window.location.pathname.startsWith('/raudio/') ? '/raudio' : '';
         const API_PATH = BASE_PREFIX + '/app/radiobrowser.php';
+        const THEME_KEY = 'rb_ui_theme';
+        const THEME_NAMES = {
+            amber: 'Classic Amber',
+            raudio: 'rAudio Native'
+        };
         let currentStations = [];
+
+        function getActiveTheme() {
+            try {
+                const stored = localStorage.getItem(THEME_KEY);
+                if (stored === 'raudio' || stored === 'amber') return stored;
+            } catch (e) {}
+            return 'amber';
+        }
+
+        function applyPortalTheme(theme) {
+            const normalized = theme === 'raudio' ? 'raudio' : 'amber';
+            document.documentElement.setAttribute('data-rb-theme', normalized);
+            document.body.setAttribute('data-rb-theme', normalized);
+            try {
+                localStorage.setItem(THEME_KEY, normalized);
+            } catch (e) {}
+
+            const labelEl = document.getElementById('rbStyleLabel');
+            if (labelEl) {
+                labelEl.textContent = '🎨 Style: ' + THEME_NAMES[normalized];
+            }
+            document.querySelectorAll('.rb-style-option').forEach((opt) => {
+                const isCurrent = opt.getAttribute('data-theme') === normalized;
+                opt.classList.toggle('active', isCurrent);
+                const check = opt.querySelector('.rb-style-check');
+                if (check) check.textContent = isCurrent ? '✓' : '';
+            });
+        }
+
+        function setupStyleSelector() {
+            const btn = document.getElementById('rbStyleBtn');
+            const menu = document.getElementById('rbStyleMenu');
+            const picker = document.getElementById('rbStylePicker');
+            const backBtn = document.getElementById('rbBackBtn');
+
+            if (backBtn && BASE_PREFIX) {
+                backBtn.setAttribute('href', BASE_PREFIX + '/');
+            }
+
+            applyPortalTheme(getActiveTheme());
+
+            if (!btn || !menu || !picker) return;
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const isOpen = menu.classList.toggle('open');
+                btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            });
+
+            menu.querySelectorAll('.rb-style-option').forEach((opt) => {
+                opt.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const theme = opt.getAttribute('data-theme') || 'amber';
+                    applyPortalTheme(theme);
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                    showToast('Style switched to ' + THEME_NAMES[theme]);
+                });
+            });
+
+            document.addEventListener('click', (e) => {
+                if (!picker.contains(e.target)) {
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                }
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && menu.classList.contains('open')) {
+                    menu.classList.remove('open');
+                    btn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
 
         function escapeHtml(str) {
             return String(str || '')
@@ -324,7 +209,7 @@
             const codec = document.getElementById('codecSelect').value;
             const bitrate = document.getElementById('bitrateSelect').value;
             const grid = document.getElementById('resultsGrid');
-            grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">Searching radio-browser mirrors...</div>';
+            grid.innerHTML = '<div class="grid-message">Searching radio-browser mirrors...</div>';
 
             try {
                 const params = new URLSearchParams({
@@ -344,7 +229,7 @@
                 const stations = await res.json();
                 renderStations(stations);
             } catch (e) {
-                grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: #ef4444; padding: 40px;">Failed to query stations. Check network connection.</div>';
+                grid.innerHTML = '<div class="grid-message grid-message-error">Failed to query stations. Check network connection.</div>';
             }
         }
 
@@ -366,7 +251,7 @@
             const grid = document.getElementById('resultsGrid');
             if (!stations || stations.length === 0) {
                 currentStations = [];
-                grid.innerHTML = '<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No stations found. Try broadening your query.</div>';
+                grid.innerHTML = '<div class="grid-message">No stations found. Try broadening your query.</div>';
                 return;
             }
 
@@ -382,7 +267,7 @@
                     <div class="station-card">
                         <div class="station-header">
                             <img src="${escapeHtml(icon)}" class="station-icon" onerror="this.src='${EMPTY_ICON}'; this.onerror=null;">
-                            <div style="flex: 1; min-width: 0;">
+                            <div class="station-card-meta">
                                 <div class="station-title" title="${safeName}">${safeName}</div>
                                 <div class="station-tags">${safeTags}</div>
                                 <div class="badges">
@@ -472,8 +357,7 @@
                 if (json && json.success) {
                     if (btn) {
                         btn.textContent = '✓ Added to Web Radio';
-                        btn.style.background = '#059669';
-                        btn.style.borderColor = '#10b981';
+                        btn.classList.add('is-saved');
                     }
                     showToast('Saved to rAudio: Radio Browser/' + subfolder + '/' + (json.saved || name));
                 } else {
@@ -497,7 +381,7 @@
             showToast('Seeding curated audiophile presets in Directory/data format...');
             try {
                 const res = await fetch(API_PATH + '?action=presets');
-                const json = await res.json();
+                await res.json();
                 showToast('Curated presets reloaded into rAudio Web Radio!');
             } catch (e) {
                 showToast('Error running presets command');
@@ -515,6 +399,8 @@
 
         // Initial search on load, respecting query params "?q=...", "?tag=...", "?genre=...", "?country=..."
         window.addEventListener('DOMContentLoaded', () => {
+            setupStyleSelector();
+
             const params = new URLSearchParams(window.location.search);
             const query = params.get('q') || params.get('name');
             const tag = params.get('tag') || params.get('genre');
